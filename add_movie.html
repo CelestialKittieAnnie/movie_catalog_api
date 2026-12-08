@@ -34,6 +34,7 @@
       <input name="title" placeholder="Title" required>
       <input name="director" placeholder="Director" required>
       <input name="year" type="number" placeholder="Year" required>
+      <input name="rating" type="number" step="0.1" min="0" max="10" placeholder="Rating">
       <label class="chk"><input type="checkbox" name="watched"> watched</label>
       <button type="submit">Add movie</button>
     </form>
@@ -70,7 +71,7 @@
   $("#form").addEventListener("submit", async e => {
     e.preventDefault();
     const f = e.target;
-    const body = { title: f.title.value, director: f.director.value, year: Number(f.year.value), watched: f.watched.checked, rating: f.rating.value ? Number(f.rating.value) : undefined };
+    const body = { title: f.title.value, director: f.director.value, year: Number(f.year.value), watched: f.watched.checked, rating: f.rating && f.rating.value ? Number(f.rating.value) : undefined };
     const { status } = await api("POST", "/movies", body);
     if (status === 201) { f.reset(); load(); }
   });

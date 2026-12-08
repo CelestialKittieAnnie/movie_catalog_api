@@ -1,22 +1,23 @@
 import sqlite3
-from flask import Flask, g, jsonify, send_from_directory, request, make_response
+from flask import Flask, jsonify, send_from_directory, request, make_response
 from flasgger import Swagger
 from books_data import books
 from movies_data import movies
+from db import get_db, close_db, ensure_db
+from tv_shows_routes import tv_shows_bp
 import os
 
 next_book_id = 4
 
-DATABASE = "movies.db"
-
 app = Flask(__name__)
+app.config["SWAGGER"] = {
+    "title": "Media Catalog API",
+    "uiversion": 3,
+}
 swagger = Swagger(app)
-
-def get_db():
-    if "db" not in g:
-        g.db = sqlite3.connect(DATABASE)
-        g.db.row_factory = sqlite3.Row
-    return g.db
+app.register_blueprint(tv_shows_bp)
+app.teardown_appcontext(close_db)
+ensure_db(seed=True)
 
 @app.route("/")
 def home():
@@ -27,6 +28,8 @@ def get_movies():
     """
     Get all movies
     ---
+    tags:
+      - Movies
     parameters:
       - name: title
         in: query
@@ -48,11 +51,11 @@ def get_movies():
         type: boolean
         required: false
         description: Filter movies by watched status (true or false)
-      - name: rating
+      - name: min_rating
         in: query
         type: number
         required: false
-        description: Filter movies by rating
+        description: Filter movies by minimum rating (0.0 to 10.0)
     responses:
       200:
         description: A list of movies
@@ -84,10 +87,12 @@ def get_movies():
    """
     db = get_db()
     raw_min = request.args.get("min_rating")
+    director_filter = request.args.get("director")
 
-    if raw_min is None:
-        cursor = db.execute("SELECT * FROM movies ORDER BY rating DESC, title ASC")
-    else:
+    clauses = []
+    params = []
+
+    if raw_min is not None:
         try:
             min_rating = float(raw_min)
         except ValueError:
@@ -96,21 +101,35 @@ def get_movies():
         if min_rating < 0.0 or min_rating > 10.0:
             return jsonify({"error": "Bad Request", "message": "min_rating must be between 0.0 and 10.0."}), 400
 
-        cursor = db.execute(
-            "SELECT * FROM movies WHERE rating >= ? ORDER BY rating DESC, title ASC",
-            (min_rating,),
-        )
+        clauses.append("m.rating >= ?")
+        params.append(min_rating)
+
+    if director_filter:
+        clauses.append("LOWER(d.name) LIKE ?")
+        params.append(f"%{director_filter.strip().lower()}%")
+
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    cursor = db.execute(
+        f"""
+        SELECT m.*, d.name AS director
+        FROM movies AS m
+        LEFT JOIN directors AS d ON m.director_id = d.id
+        {where}
+        ORDER BY m.rating DESC, m.title ASC
+        """,
+        params,
+    )
 
     rows = cursor.fetchall()
 
-    movies = []
+    movies_list = []
     for row in rows:
         movie = dict(row)
         # keep API contract: watched as true/false, not 0/1
         movie["watched"] = bool(movie["watched"])
-        movies.append(movie)
+        movies_list.append(movie)
 
-    return jsonify(movies), 200
+    return jsonify(movies_list), 200
 
 
 @app.route("/movies/<int:movie_id>", methods=["GET"])
@@ -118,6 +137,8 @@ def get_movie(movie_id):
     """
     Get Movie by ID
     ---
+    tags:
+      - Movies
     parameters:
       - name: movie_id
         in: path
@@ -166,7 +187,12 @@ def get_movie(movie_id):
    """
     db = get_db()
     row = db.execute(
-        "SELECT * FROM movies WHERE id = ?",
+        """
+        SELECT m.*, d.name AS director
+        FROM movies AS m
+        LEFT JOIN directors AS d ON m.director_id = d.id
+        WHERE m.id = ?
+        """,
         (movie_id,),
     ).fetchone()
 
@@ -243,6 +269,8 @@ def create_movie():
     """
     Create a new movie
     ---
+    tags:
+      - Movies
     parameters:
       - name: body
         in: body
@@ -310,6 +338,7 @@ def create_movie():
     title = data.get("title")
     year = data.get("year")
     director_id = data.get("director_id")
+    director_name = data.get("director")
     rating = data.get("rating")
     watched = data.get("watched", False)
 
@@ -319,8 +348,11 @@ def create_movie():
     if year is None or not isinstance(year, int) or isinstance(year, bool):
         return jsonify({"error": "Bad Request", "message": "Year is required and must be an integer."}), 400
 
-    if director_id is None or not isinstance(director_id, int) or isinstance(director_id, bool):
-        return jsonify({"error": "Bad Request", "message": "director_id is required and must be an integer."}), 400
+    if director_id is not None:
+        if not isinstance(director_id, int) or isinstance(director_id, bool):
+            return jsonify({"error": "Bad Request", "message": "director_id must be an integer."}), 400
+    elif not director_name or not isinstance(director_name, str) or not director_name.strip():
+        return jsonify({"error": "Bad Request", "message": "director_id (integer) or director (string) is required."}), 400
 
     if rating is not None and (not isinstance(rating, (int, float)) or isinstance(rating, bool)):
         return jsonify({"error": "Bad Request", "message": "Rating must be a number if provided."}), 400
@@ -329,6 +361,24 @@ def create_movie():
         return jsonify({"error": "Bad Request", "message": "Watched must be a boolean."}), 400
 
     conn = get_db()
+    if director_id is None:
+        clean_dir = director_name.strip()
+        existing_dir = conn.execute(
+            "SELECT id, name FROM directors WHERE LOWER(name) = LOWER(?)",
+            (clean_dir,),
+        ).fetchone()
+        if existing_dir:
+            director_id = existing_dir["id"]
+            clean_dir = existing_dir["name"]
+        else:
+            dir_cur = conn.execute("INSERT INTO directors (name) VALUES (?)", (clean_dir,))
+            director_id = dir_cur.lastrowid
+    else:
+        existing_dir = conn.execute(
+            "SELECT name FROM directors WHERE id = ?", (director_id,)
+        ).fetchone()
+        clean_dir = existing_dir["name"] if existing_dir else None
+
     try:
         cursor = conn.execute(
             "INSERT INTO movies (title, year, director_id, watched, rating) VALUES (?, ?, ?, ?, ?)",
@@ -351,6 +401,7 @@ def create_movie():
         "title": title,
         "year": year,
         "director_id": director_id,
+        "director": clean_dir,
         "watched": bool(watched),
         "rating": rating,
     }
@@ -435,6 +486,8 @@ def update_movie(movie_id):
     """
     Update a movie by ID
     ---
+    tags:
+      - Movies
     parameters:
       - name: movie_id
         in: path
@@ -554,6 +607,8 @@ def delete_movie(movie_id):
     """
     Delete a movie by ID
     ---
+    tags:
+      - Movies
     parameters:
       - name: movie_id
         in: path
@@ -595,6 +650,8 @@ def get_books():
     """
     Get all books
     ---
+    tags:
+      - Books
     parameters:
       - name: title
         in: query
@@ -656,6 +713,8 @@ def get_book(book_id):
     """
     Get a specific book by ID
     ---
+    tags:
+      - Books
     parameters:
       - name: book_id
         in: path
@@ -709,6 +768,8 @@ def create_book():
     """
     Create a new book
     ---
+    tags:
+      - Books
     parameters:
       - name: body
         in: body
@@ -803,6 +864,8 @@ def update_book(book_id):
     """
     Update a book by ID
     ---
+    tags:
+      - Books
     parameters:
       - name: book_id
         in: path
@@ -903,6 +966,8 @@ def delete_book(book_id):
     """
     Delete a book by ID
     ---
+    tags:
+      - Books
     parameters:
       - name: book_id
         in: path
@@ -936,12 +1001,6 @@ def delete_book(book_id):
 
     books.remove(book)
     return make_response("", 204)
-
-@app.teardown_appcontext
-def close_db(exception):
-    db = g.pop("db", None)
-    if db is not None:
-        db.close()
 
 if __name__ == "__main__":
     print("Starting Flask...")  # debug line

@@ -3,34 +3,111 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>My Movies</title>
+<title>Media Catalog — Movies, TV Shows &amp; Books</title>
 <style>
-  :root{--bg:#0f1220;--card:#1a1f35;--ink:#e7e9f3;--muted:#9aa3c7;--line:#2a3050;--ok:#3ddc97;--bad:#ff6b6b}
+  :root{--bg:#0f1220;--card:#1a1f35;--ink:#e7e9f3;--muted:#9aa3c7;--accent:#6c8cff;--line:#2a3050;--ok:#3ddc97;--bad:#ff6b6b}
   *{box-sizing:border-box}
   body{margin:0;font:16px/1.5 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink)}
-  header{display:flex;align-items:center;gap:12px;padding:18px 24px;border-bottom:1px solid var(--line)}
+  header{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:18px 24px;border-bottom:1px solid var(--line)}
   h1{font-size:20px;margin:0;flex:1}
+  .nav-links{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .pill{font:13px system-ui,sans-serif;color:var(--ink);text-decoration:none;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:5px 12px;cursor:pointer}
+  .pill.active{border-color:var(--accent);color:#fff;background:#232c4d}
   #status{font:13px ui-monospace,monospace;color:var(--muted);padding:4px 10px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}
   #status b{color:var(--ok)} #status.err b{color:var(--bad)}
-  main{max-width:900px;margin:0 auto;padding:24px}
-  .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
-  .card h3{margin:0 0 4px;font-size:16px}
+  main{max-width:980px;margin:0 auto;padding:24px;display:grid;gap:28px}
+  .catalog-section{background:#13172a;border:1px solid var(--line);border-radius:16px;padding:20px;display:grid;gap:16px}
+  .catalog-section.hidden{display:none}
+  .section-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+  .section-head h2{margin:0;font-size:18px}
+  .toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  input{font:inherit;background:#0c0f1c;border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:8px 12px}
+  button{font:inherit;background:var(--accent);color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
+  button.secondary{background:transparent;border:1px solid var(--line);color:var(--ink)}
+  button.danger{background:transparent;border:1px solid var(--bad);color:var(--bad);padding:4px 10px;font-size:12px}
+  button.small{padding:4px 10px;font-size:12px}
+  form.inline-form{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+  form.inline-form input{flex:1;min-width:130px}
+  form.inline-form input[type="number"]{max-width:110px}
+  .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:8px;align-content:start}
+  .card h3{margin:0;font-size:16px}
   .meta{color:var(--muted);font-size:14px}
-  .badge{display:inline-block;margin-top:10px;font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+  .card-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px}
+  .badge{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
   .badge.seen{color:var(--ok);border-color:var(--ok)}
 </style>
 </head>
 <body>
-  <header><h1>🎬 My Movies</h1><span id="status">ready</span></header>
-<main>
-  <input id="filter" placeholder="Filter by director…" autocomplete="off">
-  <div id="list" class="grid"></div>
-</main>
+  <header>
+    <h1>🎬 Media Catalog</h1>
+    <nav class="nav-links" aria-label="Catalog sections">
+      <button type="button" class="pill active" data-section="all">All</button>
+      <button type="button" class="pill" data-section="movies">🎬 Movies</button>
+      <button type="button" class="pill" data-section="tv_shows">📺 TV Shows</button>
+      <button type="button" class="pill" data-section="books">📚 Books</button>
+      <a class="pill" href="/add">+ Add Movie</a>
+      <a class="pill" href="/apidocs">Swagger Docs</a>
+    </nav>
+    <span id="status">ready</span>
+  </header>
+
+  <main>
+    <section id="movies-section" class="catalog-section">
+      <div class="section-head">
+        <h2>🎬 Movies</h2>
+        <div class="toolbar">
+          <input id="movie-filter" placeholder="Filter by director…" autocomplete="off">
+          <a class="pill" href="/add">+ Add Movie</a>
+        </div>
+      </div>
+      <div id="movies-list" class="grid"></div>
+    </section>
+
+    <section id="tv-shows-section" class="catalog-section">
+      <div class="section-head">
+        <h2>📺 TV Shows</h2>
+        <div class="toolbar">
+          <input id="tv-filter" placeholder="Filter by title or genre…" autocomplete="off">
+        </div>
+      </div>
+      <form id="tv-form" class="inline-form">
+        <input type="hidden" name="id">
+        <input name="title" placeholder="TV Show Title" required>
+        <input name="genre" placeholder="Genre" required>
+        <input name="year" type="number" placeholder="Year" required>
+        <input name="rating" type="number" step="0.1" min="0" max="10" placeholder="Rating" required>
+        <button id="tv-submit-btn" type="submit">Add TV Show</button>
+        <button id="tv-cancel-btn" type="button" class="secondary" hidden>Cancel</button>
+      </form>
+      <div id="tv-shows-list" class="grid"></div>
+    </section>
+
+    <section id="books-section" class="catalog-section">
+      <div class="section-head">
+        <h2>📚 Books</h2>
+        <div class="toolbar">
+          <input id="book-filter" placeholder="Filter by author…" autocomplete="off">
+        </div>
+      </div>
+      <form id="book-form" class="inline-form">
+        <input name="title" placeholder="Book Title" required>
+        <input name="author" placeholder="Author" required>
+        <input name="year" type="number" placeholder="Year" required>
+        <button type="submit">Add Book</button>
+      </form>
+      <div id="books-list" class="grid"></div>
+    </section>
+  </main>
+
 <script>
   const $ = s => document.querySelector(s);
   const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-  const show = (m, p, status, ok) => { const s = $("#status"); s.className = ok ? "" : "err"; s.innerHTML = `${m} ${p} → <b>${status}</b>`; };
+  const show = (m, p, status, ok) => {
+    const s = $("#status");
+    s.className = ok ? "" : "err";
+    s.innerHTML = `${esc(m)} ${esc(p)} → <b>${status}</b>`;
+  };
 
   async function api(method, path, body) {
     const res = await fetch(path, {
@@ -43,21 +120,156 @@
     return { status: res.status, data };
   }
 
-  const card = m => `<div class="card">
+  // Section tabs
+  document.querySelectorAll(".pill[data-section]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".pill[data-section]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      const target = btn.dataset.section;
+      $("#movies-section").classList.toggle("hidden", target !== "all" && target !== "movies");
+      $("#tv-shows-section").classList.toggle("hidden", target !== "all" && target !== "tv_shows");
+      $("#books-section").classList.toggle("hidden", target !== "all" && target !== "books");
+    });
+  });
+
+  // Movies
+  const movieCard = m => `<div class="card">
     <h3>${esc(m.title)}</h3>
-    <div class="meta">${esc(m.director)} · ${m.year} · Rating: ${m.rating || "N/A"}</div>
-    <span class="badge ${m.watched ? "seen" : ""}">${m.watched ? "watched" : "unwatched"}</span>
+    <div class="meta">${esc(m.director || "Director #" + m.director_id)} · ${esc(m.year)} · Rating: ${m.rating != null ? esc(m.rating) : "N/A"}</div>
+    <div class="card-actions">
+      <span class="badge ${m.watched ? "seen" : ""}">${m.watched ? "watched" : "unwatched"}</span>
+    </div>
   </div>`;
 
-    async function load() {
-    const q = $("#filter").value.trim();
+  async function loadMovies() {
+    const q = $("#movie-filter").value.trim();
     const path = q ? `/movies?director=${encodeURIComponent(q)}` : "/movies";
     const { data } = await api("GET", path);
     const movies = data || [];
-    $("#list").innerHTML = movies.length ? movies.map(card).join("") : '<p class="meta">No matching movies.</p>';
+    $("#movies-list").innerHTML = movies.length ? movies.map(movieCard).join("") : '<p class="meta">No matching movies.</p>';
   }
-  $("#filter").addEventListener("input", load);
-  load();
+  $("#movie-filter").addEventListener("input", loadMovies);
+
+  // TV Shows
+  let tvShowsCache = [];
+  const tvCard = s => `<div class="card">
+    <h3>${esc(s.title)}</h3>
+    <div class="meta">${esc(s.genre)} · ${esc(s.year)}</div>
+    <div class="card-actions">
+      <span class="badge seen">Rating: ${esc(s.rating)}</span>
+      <div class="toolbar">
+        <button type="button" class="secondary small" data-edit-tv="${s.id}">Edit</button>
+        <button type="button" class="danger" data-del-tv="${s.id}">Delete</button>
+      </div>
+    </div>
+  </div>`;
+
+  async function loadTvShows() {
+    const q = $("#tv-filter").value.trim().toLowerCase();
+    const { data } = await api("GET", "/tv_shows");
+    tvShowsCache = data || [];
+    const filtered = q
+      ? tvShowsCache.filter(s => s.title.toLowerCase().includes(q) || s.genre.toLowerCase().includes(q))
+      : tvShowsCache;
+    $("#tv-shows-list").innerHTML = filtered.length ? filtered.map(tvCard).join("") : '<p class="meta">No matching TV shows.</p>';
+  }
+  $("#tv-filter").addEventListener("input", loadTvShows);
+
+  function resetTvForm() {
+    const f = $("#tv-form");
+    f.reset();
+    f.id.value = "";
+    $("#tv-submit-btn").textContent = "Add TV Show";
+    $("#tv-cancel-btn").hidden = true;
+  }
+
+  $("#tv-cancel-btn").addEventListener("click", resetTvForm);
+
+  $("#tv-form").addEventListener("submit", async e => {
+    e.preventDefault();
+    const f = e.target;
+    const body = {
+      title: f.title.value.trim(),
+      genre: f.genre.value.trim(),
+      year: parseInt(f.year.value, 10),
+      rating: parseFloat(f.rating.value)
+    };
+    const editId = f.id.value;
+    const res = editId
+      ? await api("PUT", `/tv_shows/${editId}`, body)
+      : await api("POST", "/tv_shows", body);
+    if (res.status === 200 || res.status === 201) {
+      resetTvForm();
+      loadTvShows();
+    }
+  });
+
+  $("#tv-shows-list").addEventListener("click", async e => {
+    const editBtn = e.target.closest("[data-edit-tv]");
+    if (editBtn) {
+      const id = Number(editBtn.dataset.editTv);
+      const showItem = tvShowsCache.find(s => s.id === id);
+      if (showItem) {
+        const f = $("#tv-form");
+        f.id.value = showItem.id;
+        f.title.value = showItem.title;
+        f.genre.value = showItem.genre;
+        f.year.value = showItem.year;
+        f.rating.value = showItem.rating;
+        $("#tv-submit-btn").textContent = "Save Changes";
+        $("#tv-cancel-btn").hidden = false;
+      }
+      return;
+    }
+    const delBtn = e.target.closest("[data-del-tv]");
+    if (delBtn) {
+      const id = Number(delBtn.dataset.delTv);
+      const { status } = await api("DELETE", `/tv_shows/${id}`);
+      if (status === 204) loadTvShows();
+    }
+  });
+
+  // Books
+  const bookCard = b => `<div class="card">
+    <h3>${esc(b.title)}</h3>
+    <div class="meta">${esc(b.author)} · ${esc(b.year)}</div>
+    <div class="card-actions">
+      <span class="badge">Book #${esc(b.id)}</span>
+      <button type="button" class="danger" data-del-book="${b.id}">Delete</button>
+    </div>
+  </div>`;
+
+  async function loadBooks() {
+    const q = $("#book-filter").value.trim();
+    const path = q ? `/books?author=${encodeURIComponent(q)}` : "/books";
+    const { data } = await api("GET", path);
+    const books = data || [];
+    $("#books-list").innerHTML = books.length ? books.map(bookCard).join("") : '<p class="meta">No matching books.</p>';
+  }
+  $("#book-filter").addEventListener("input", loadBooks);
+
+  $("#book-form").addEventListener("submit", async e => {
+    e.preventDefault();
+    const f = e.target;
+    const body = {
+      title: f.title.value.trim(),
+      author: f.author.value.trim(),
+      year: parseInt(f.year.value, 10)
+    };
+    const { status } = await api("POST", "/books", body);
+    if (status === 201) { f.reset(); loadBooks(); }
+  });
+
+  $("#books-list").addEventListener("click", async e => {
+    const delBtn = e.target.closest("[data-del-book]");
+    if (delBtn) {
+      const id = Number(delBtn.dataset.delBook);
+      const { status } = await api("DELETE", `/books/${id}`);
+      if (status === 204) loadBooks();
+    }
+  });
+
+  Promise.all([loadMovies(), loadTvShows(), loadBooks()]);
 </script>
 </body>
 </html>

@@ -23,4 +23,28 @@ movies = [
         "watched": True,
         "rating": 8.9
     },
+    {
+        "id": 4,
+        "title": "The Hobbit: An Unexpected Journey",
+        "director": "Peter Jackson",
+        "year": 2012,
+        "watched": True,
+        "rating": 7.8
+    },
+    {
+        "id": 5,
+        "title": "The Hobbit: The Desolation of Smaug",
+        "director": "Peter Jackson",
+        "year": 2013,
+        "watched": True,
+        "rating": 7.8
+    },
+    {
+        "id": 6,
+        "title": "The Hobbit: The Battle of the Five Armies",
+        "director": "Peter Jackson",
+        "year": 2014,
+        "watched": True,
+        "rating": 7.4
+    }
 ]

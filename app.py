@@ -7,9 +7,11 @@ from db import get_db, close_db, ensure_db
 from tv_shows_routes import tv_shows_bp
 import os
 
-next_book_id = 4
+next_book_id = max((b["id"] for b in books), default=0) + 1
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 app = Flask(__name__)
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 app.config["SWAGGER"] = {
     "title": "Media Catalog API",
     "uiversion": 3,
@@ -19,9 +21,17 @@ app.register_blueprint(tv_shows_bp)
 app.teardown_appcontext(close_db)
 ensure_db(seed=True)
 
+
+@app.after_request
+def add_no_cache_headers(response):
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    return response
+
+
 @app.route("/")
 def home():
-    return send_from_directory(os.path.dirname(__file__), "index.html")
+    return send_from_directory(BASE_DIR, "index.html")
 
 @app.route("/movies", methods=["GET"])
 def get_movies():
@@ -643,7 +653,7 @@ def delete_movie(movie_id):
 
 @app.route("/add")
 def add_movie_page():
-    return send_from_directory(os.path.dirname(__file__), "add_movie.html")
+    return send_from_directory(BASE_DIR, "add_movie.html")
 
 @app.route("/books", methods=["GET"])
 def get_books():
@@ -1003,5 +1013,6 @@ def delete_book(book_id):
     return make_response("", 204)
 
 if __name__ == "__main__":
-    print("Starting Flask...")  # debug line
-    app.run(debug=True)
+    port = int(os.environ.get("PORT", 5001))
+    print(f"Starting Flask on http://127.0.0.1:{port} ...")
+    app.run(debug=True, port=port)

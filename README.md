@@ -35,14 +35,15 @@ A Flask + SQLite + Swagger (`flasgger`) REST API and web catalog for managing **
    source .venv/bin/activate
    pip install -r requirements.txt
    ```
-2. Database (`movies.db`):
-   - `movies.db` is included in the repository and automatically initialized/seeded on app startup if missing, or you can run:
+2. Database (`movies.db`) & Live `.py` Sync:
+   - `movies.db` is included in the repository and automatically syncs with changes saved in `movies_data.py` and `tv_shows_data.py` (while also persisting changes made via `POST`/`PUT`/`PATCH`/`DELETE` endpoints). You can also initialize it manually with:
      ```bash
      python init_db.py
      ```
 3. Optional MongoDB script (`test_mongo.py`):
-   - Copy `.env.example` to `.env` and set `MONGODB_URI` (kept local and excluded via `.gitignore` so secrets are never pushed to GitHub).
-4. Start the server:
+   - Copy `.env.example` to `.env` and set `MONGODB_URI` (kept local and excluded via `.gitignore` so credentials are never leaked publicly).
+4. Start the server (defaults to port `5001` to avoid macOS AirPlay Receiver on port `5000`, or set `PORT=5000`):
    ```bash
    python app.py
    ```
+   Then open `http://127.0.0.1:5001` (or `http://127.0.0.1:5001/apidocs` for Swagger UI).

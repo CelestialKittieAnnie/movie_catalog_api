@@ -1,4 +1,4 @@
-"""Shared SQLite database helpers and live .py data-file synchronization."""
+"""Shared SQLite database helpers and diff-safe .py data-file synchronization."""
 
 import hashlib
 import importlib
@@ -34,10 +34,19 @@ CREATE TABLE IF NOT EXISTS tv_shows (
     rating      REAL NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS _seed_sync (
+CREATE TABLE IF NOT EXISTS books (
+    id          INTEGER PRIMARY KEY,
+    title       TEXT NOT NULL,
+    author      TEXT NOT NULL,
+    year        INTEGER NOT NULL,
+    read        INTEGER NOT NULL DEFAULT 0,
+    rating      REAL
+);
+
+CREATE TABLE IF NOT EXISTS _py_snapshots (
     source       TEXT PRIMARY KEY,
     content_hash TEXT NOT NULL,
-    synced_ids   TEXT NOT NULL
+    items_json   TEXT NOT NULL
 );
 """
 
@@ -47,45 +56,89 @@ def _file_sha256(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
+def _load_snapshot(conn, source):
+    row = conn.execute(
+        "SELECT content_hash, items_json FROM _py_snapshots WHERE source = ?",
+        (source,),
+    ).fetchone()
+    if row:
+        return row[0], json.loads(row[1])
+    return None, {}
+
+
+def _save_snapshot(conn, source, content_hash, items_by_key):
+    conn.execute(
+        """
+        INSERT INTO _py_snapshots (source, content_hash, items_json)
+        VALUES (?, ?, ?)
+        ON CONFLICT(source) DO UPDATE SET
+            content_hash = excluded.content_hash,
+            items_json = excluded.items_json
+        """,
+        (source, content_hash, json.dumps(items_by_key, sort_keys=True)),
+    )
+
+
+def _bootstrap_legacy_sync(conn, source, current_hash, curr_by_key):
+    """Migrate from older _seed_sync table if already synced without overwriting DB edits."""
+    has_legacy = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='_seed_sync'"
+    ).fetchone()
+    if not has_legacy:
+        return False
+    legacy = conn.execute(
+        "SELECT content_hash FROM _seed_sync WHERE source = ?", (source,)
+    ).fetchone()
+    if legacy and legacy[0] == current_hash:
+        _save_snapshot(conn, source, current_hash, curr_by_key)
+        return True
+    return False
+
+
 def _sync_movies_from_py(conn):
     py_path = os.path.join(BASE_DIR, "movies_data.py")
     if not os.path.exists(py_path):
         return
 
     current_hash = _file_sha256(py_path)
-    row = conn.execute(
-        "SELECT content_hash, synced_ids FROM _seed_sync WHERE source = ?",
-        ("movies_data.py",),
-    ).fetchone()
-
-    if row and row[0] == current_hash:
+    prev_hash, prev_by_key = _load_snapshot(conn, "movies_data.py")
+    if prev_hash == current_hash:
         return
 
     import movies_data
     importlib.reload(movies_data)
 
-    prev_ids = set(json.loads(row[1])) if row else set()
-    # On initial migration of an already-seeded DB, recognize existing initial rows
-    if row is None:
-        existing = conn.execute("SELECT id FROM movies").fetchall()
-        if existing and all(
-            any(m.get("id") == r[0] for m in movies_data.movies) for r in existing
-        ):
-            prev_ids = {r[0] for r in existing}
+    curr_by_key = {}
+    for idx, m in enumerate(movies_data.movies):
+        item = {
+            "id": m.get("id"),
+            "title": m["title"],
+            "director": m["director"],
+            "year": m["year"],
+            "watched": bool(m.get("watched", False)),
+            "rating": m.get("rating"),
+        }
+        key = str(item["id"]) if item["id"] is not None else f"auto:{idx}"
+        curr_by_key[key] = item
+
+    if prev_hash is None and _bootstrap_legacy_sync(conn, "movies_data.py", current_hash, curr_by_key):
+        return
 
     director_ids = {
         name: row_id
         for row_id, name in conn.execute("SELECT id, name FROM directors").fetchall()
     }
 
-    current_ids = []
-    for m in movies_data.movies:
-        d_name = m["director"]
+    for key, item in curr_by_key.items():
+        if prev_by_key.get(key) == item:
+            continue
+
+        d_name = item["director"]
         if d_name not in director_ids:
             cur = conn.execute("INSERT INTO directors (name) VALUES (?)", (d_name,))
             director_ids[d_name] = cur.lastrowid
 
-        m_id = m.get("id")
+        m_id = item["id"]
         if m_id is not None:
             conn.execute(
                 """
@@ -100,57 +153,31 @@ def _sync_movies_from_py(conn):
                 """,
                 (
                     m_id,
-                    m["title"],
-                    m["year"],
+                    item["title"],
+                    item["year"],
                     director_ids[d_name],
-                    int(bool(m.get("watched", False))),
-                    m.get("rating"),
+                    int(item["watched"]),
+                    item["rating"],
                 ),
             )
-            current_ids.append(m_id)
         else:
-            existing_m = conn.execute(
-                "SELECT id FROM movies WHERE title = ? AND year = ?",
-                (m["title"], m["year"]),
-            ).fetchone()
-            if existing_m:
-                conn.execute(
-                    "UPDATE movies SET director_id = ?, watched = ?, rating = ? WHERE id = ?",
-                    (
-                        director_ids[d_name],
-                        int(bool(m.get("watched", False))),
-                        m.get("rating"),
-                        existing_m[0],
-                    ),
-                )
-                current_ids.append(existing_m[0])
-            else:
-                cur = conn.execute(
-                    "INSERT INTO movies (title, year, director_id, watched, rating) VALUES (?, ?, ?, ?, ?)",
-                    (
-                        m["title"],
-                        m["year"],
-                        director_ids[d_name],
-                        int(bool(m.get("watched", False))),
-                        m.get("rating"),
-                    ),
-                )
-                current_ids.append(cur.lastrowid)
+            cur = conn.execute(
+                "INSERT INTO movies (title, year, director_id, watched, rating) VALUES (?, ?, ?, ?, ?)",
+                (
+                    item["title"],
+                    item["year"],
+                    director_ids[d_name],
+                    int(item["watched"]),
+                    item["rating"],
+                ),
+            )
+            item["id"] = cur.lastrowid
 
-    removed_ids = prev_ids - set(current_ids)
-    for rid in removed_ids:
-        conn.execute("DELETE FROM movies WHERE id = ?", (rid,))
+    for old_key, old_item in prev_by_key.items():
+        if old_key not in curr_by_key and old_item.get("id") is not None:
+            conn.execute("DELETE FROM movies WHERE id = ?", (old_item["id"],))
 
-    conn.execute(
-        """
-        INSERT INTO _seed_sync (source, content_hash, synced_ids)
-        VALUES (?, ?, ?)
-        ON CONFLICT(source) DO UPDATE SET
-            content_hash = excluded.content_hash,
-            synced_ids = excluded.synced_ids
-        """,
-        ("movies_data.py", current_hash, json.dumps(current_ids)),
-    )
+    _save_snapshot(conn, "movies_data.py", current_hash, curr_by_key)
 
 
 def _sync_tv_shows_from_py(conn):
@@ -159,28 +186,33 @@ def _sync_tv_shows_from_py(conn):
         return
 
     current_hash = _file_sha256(py_path)
-    row = conn.execute(
-        "SELECT content_hash, synced_ids FROM _seed_sync WHERE source = ?",
-        ("tv_shows_data.py",),
-    ).fetchone()
-
-    if row and row[0] == current_hash:
+    prev_hash, prev_by_key = _load_snapshot(conn, "tv_shows_data.py")
+    if prev_hash == current_hash:
         return
 
     import tv_shows_data
     importlib.reload(tv_shows_data)
 
-    prev_ids = set(json.loads(row[1])) if row else set()
-    if row is None:
-        existing = conn.execute("SELECT id FROM tv_shows").fetchall()
-        if existing and all(
-            any(s.get("id") == r[0] for s in tv_shows_data.tv_shows) for r in existing
-        ):
-            prev_ids = {r[0] for r in existing}
+    curr_by_key = {}
+    for idx, s in enumerate(tv_shows_data.tv_shows):
+        item = {
+            "id": s.get("id"),
+            "title": s["title"],
+            "genre": s["genre"],
+            "year": s["year"],
+            "rating": float(s["rating"]),
+        }
+        key = str(item["id"]) if item["id"] is not None else f"auto:{idx}"
+        curr_by_key[key] = item
 
-    current_ids = []
-    for s in tv_shows_data.tv_shows:
-        s_id = s.get("id")
+    if prev_hash is None and _bootstrap_legacy_sync(conn, "tv_shows_data.py", current_hash, curr_by_key):
+        return
+
+    for key, item in curr_by_key.items():
+        if prev_by_key.get(key) == item:
+            continue
+
+        s_id = item["id"]
         if s_id is not None:
             conn.execute(
                 """
@@ -192,41 +224,79 @@ def _sync_tv_shows_from_py(conn):
                     year = excluded.year,
                     rating = excluded.rating
                 """,
-                (s_id, s["title"], s["genre"], s["year"], float(s["rating"])),
+                (s_id, item["title"], item["genre"], item["year"], item["rating"]),
             )
-            current_ids.append(s_id)
         else:
-            existing_s = conn.execute(
-                "SELECT id FROM tv_shows WHERE title = ? AND year = ?",
-                (s["title"], s["year"]),
-            ).fetchone()
-            if existing_s:
-                conn.execute(
-                    "UPDATE tv_shows SET genre = ?, rating = ? WHERE id = ?",
-                    (s["genre"], float(s["rating"]), existing_s[0]),
-                )
-                current_ids.append(existing_s[0])
-            else:
-                cur = conn.execute(
-                    "INSERT INTO tv_shows (title, genre, year, rating) VALUES (?, ?, ?, ?)",
-                    (s["title"], s["genre"], s["year"], float(s["rating"])),
-                )
-                current_ids.append(cur.lastrowid)
+            cur = conn.execute(
+                "INSERT INTO tv_shows (title, genre, year, rating) VALUES (?, ?, ?, ?)",
+                (item["title"], item["genre"], item["year"], item["rating"]),
+            )
+            item["id"] = cur.lastrowid
 
-    removed_ids = prev_ids - set(current_ids)
-    for rid in removed_ids:
-        conn.execute("DELETE FROM tv_shows WHERE id = ?", (rid,))
+    for old_key, old_item in prev_by_key.items():
+        if old_key not in curr_by_key and old_item.get("id") is not None:
+            conn.execute("DELETE FROM tv_shows WHERE id = ?", (old_item["id"],))
 
-    conn.execute(
-        """
-        INSERT INTO _seed_sync (source, content_hash, synced_ids)
-        VALUES (?, ?, ?)
-        ON CONFLICT(source) DO UPDATE SET
-            content_hash = excluded.content_hash,
-            synced_ids = excluded.synced_ids
-        """,
-        ("tv_shows_data.py", current_hash, json.dumps(current_ids)),
-    )
+    _save_snapshot(conn, "tv_shows_data.py", current_hash, curr_by_key)
+
+
+def _sync_books_from_py(conn):
+    py_path = os.path.join(BASE_DIR, "books_data.py")
+    if not os.path.exists(py_path):
+        return
+
+    current_hash = _file_sha256(py_path)
+    prev_hash, prev_by_key = _load_snapshot(conn, "books_data.py")
+    if prev_hash == current_hash:
+        return
+
+    import books_data
+    importlib.reload(books_data)
+
+    curr_by_key = {}
+    for idx, b in enumerate(books_data.books):
+        item = {
+            "id": b.get("id"),
+            "title": b["title"],
+            "author": b["author"],
+            "year": int(b["year"]),
+            "read": bool(b.get("read", False)),
+            "rating": b.get("rating"),
+        }
+        key = str(item["id"]) if item["id"] is not None else f"auto:{idx}"
+        curr_by_key[key] = item
+
+    for key, item in curr_by_key.items():
+        if prev_by_key.get(key) == item:
+            continue
+
+        b_id = item["id"]
+        if b_id is not None:
+            conn.execute(
+                """
+                INSERT INTO books (id, title, author, year, read, rating)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    title = excluded.title,
+                    author = excluded.author,
+                    year = excluded.year,
+                    read = excluded.read,
+                    rating = excluded.rating
+                """,
+                (b_id, item["title"], item["author"], item["year"], int(item["read"]), item["rating"]),
+            )
+        else:
+            cur = conn.execute(
+                "INSERT INTO books (title, author, year, read, rating) VALUES (?, ?, ?, ?, ?)",
+                (item["title"], item["author"], item["year"], int(item["read"]), item["rating"]),
+            )
+            item["id"] = cur.lastrowid
+
+    for old_key, old_item in prev_by_key.items():
+        if old_key not in curr_by_key and old_item.get("id") is not None:
+            conn.execute("DELETE FROM books WHERE id = ?", (old_item["id"],))
+
+    _save_snapshot(conn, "books_data.py", current_hash, curr_by_key)
 
 
 def get_db():
@@ -246,15 +316,30 @@ def close_db(exception=None):
         db.close()
 
 
+def _ensure_book_columns(conn):
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(books)").fetchall()}
+    migrated = False
+    if "read" not in cols:
+        conn.execute("ALTER TABLE books ADD COLUMN read INTEGER NOT NULL DEFAULT 0")
+        migrated = True
+    if "rating" not in cols:
+        conn.execute("ALTER TABLE books ADD COLUMN rating REAL")
+        migrated = True
+    if migrated:
+        conn.execute("DELETE FROM _py_snapshots WHERE source = 'books_data.py'")
+
+
 def ensure_db(seed=True):
-    """Create tables if missing and sync movies_data.py / tv_shows_data.py changes."""
+    """Create tables if missing and sync movies_data.py, tv_shows_data.py, and books_data.py."""
     conn = sqlite3.connect(DATABASE)
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    _ensure_book_columns(conn)
 
     if seed:
         _sync_movies_from_py(conn)
         _sync_tv_shows_from_py(conn)
+        _sync_books_from_py(conn)
 
     conn.commit()
     conn.close()

@@ -19,11 +19,11 @@ A Flask + SQLite + Swagger (`flasgger`) REST API and web catalog for managing **
 - `PATCH /tv_shows/<show_id>` — Partially update a TV show
 - `DELETE /tv_shows/<show_id>` — Delete a TV show by ID
 
-### 📚 Books (`books_data.py`)
+### 📚 Books (`movies.db` — `books` table, seeded from `books_data.py`)
 - `GET /books` (filterable by `title`, `author`, `year`), `GET /books/<book_id>`, `POST /books`, `PUT /books/<book_id>`, `DELETE /books/<book_id>`
 
 ### Interactive Web UI & API Docs
-- `GET /` — Serves `index.html` with dedicated **Movies**, **TV Shows**, and **Books** catalog sections (section filter tabs, search, and TV show/book CRUD forms)
+- `GET /` — Serves `index.html` with dedicated **Movies**, **TV Shows**, and **Books** catalog sections (section filter tabs, search, and inline Add/Edit/Delete forms persisted to `movies.db`)
 - `GET /add` — Serves `add_movie.html`
 - `/apidocs` — Swagger UI grouped into **Movies**, **TV Shows**, and **Books** sections
 
@@ -36,7 +36,7 @@ A Flask + SQLite + Swagger (`flasgger`) REST API and web catalog for managing **
    pip install -r requirements.txt
    ```
 2. Database (`movies.db`) & Live `.py` Sync:
-   - `movies.db` is included in the repository and automatically syncs with changes saved in `movies_data.py` and `tv_shows_data.py` (while also persisting changes made via `POST`/`PUT`/`PATCH`/`DELETE` endpoints). You can also initialize it manually with:
+   - `movies.db` is included in the repository and automatically syncs diff changes saved in `movies_data.py`, `tv_shows_data.py`, and `books_data.py` (while keeping additions, edits, and deletions made via the web UI or API endpoints). You can also initialize it manually with:
      ```bash
      python init_db.py
      ```

@@ -1,13 +1,10 @@
 import sqlite3
 from flask import Flask, jsonify, send_from_directory, request, make_response
 from flasgger import Swagger
-from books_data import books
-from movies_data import movies
 from db import get_db, close_db, ensure_db
 from tv_shows_routes import tv_shows_bp
 import os
 
-next_book_id = max((b["id"] for b in books), default=0) + 1
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 app = Flask(__name__)
@@ -20,6 +17,80 @@ swagger = Swagger(app)
 app.register_blueprint(tv_shows_bp)
 app.teardown_appcontext(close_db)
 ensure_db(seed=True)
+
+
+def resolve_director(conn, director_id=None, director_name=None):
+    """Resolve an existing director_id or look up/insert a director by name."""
+    if director_id is not None:
+        row = conn.execute("SELECT name FROM directors WHERE id = ?", (director_id,)).fetchone()
+        return director_id, (row["name"] if row else None)
+    clean_dir = director_name.strip()
+    existing = conn.execute(
+        "SELECT id, name FROM directors WHERE LOWER(name) = LOWER(?)",
+        (clean_dir,),
+    ).fetchone()
+    if existing:
+        return existing["id"], existing["name"]
+    cur = conn.execute("INSERT INTO directors (name) VALUES (?)", (clean_dir,))
+    return cur.lastrowid, clean_dir
+
+
+def fetch_movie_dict(conn, movie_id):
+    """Fetch a single movie joined with its director name."""
+    row = conn.execute(
+        """
+        SELECT m.*, d.name AS director
+        FROM movies AS m
+        LEFT JOIN directors AS d ON m.director_id = d.id
+        WHERE m.id = ?
+        """,
+        (movie_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    movie = dict(row)
+    movie["watched"] = bool(movie["watched"])
+    return movie
+
+
+def book_to_dict(row):
+    """Serialize a sqlite3.Row from books into a JSON-ready dict."""
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "author": row["author"],
+        "year": row["year"],
+        "read": bool(row["read"]),
+        "rating": row["rating"],
+    }
+
+
+def validate_book(data):
+    """Validate a full book payload (POST / PUT)."""
+    if not isinstance(data, dict):
+        return None, "Request body must be a JSON object."
+    title = data.get("title")
+    author = data.get("author")
+    year = data.get("year")
+    read = data.get("read", False)
+    rating = data.get("rating")
+    if not isinstance(title, str) or not title.strip():
+        return None, "Title is required and must be a string."
+    if not isinstance(author, str) or not author.strip():
+        return None, "Author is required and must be a string."
+    if year is None or not isinstance(year, int) or isinstance(year, bool):
+        return None, "Year is required and must be an integer."
+    if not isinstance(read, bool):
+        return None, "Read must be a boolean."
+    if rating is not None and (not isinstance(rating, (int, float)) or isinstance(rating, bool)):
+        return None, "Rating must be a number if provided."
+    return {
+        "title": title.strip(),
+        "author": author.strip(),
+        "year": year,
+        "read": read,
+        "rating": float(rating) if rating is not None else None,
+    }, None
 
 
 @app.after_request
@@ -196,21 +267,11 @@ def get_movie(movie_id):
             message: "Movie not found"
    """
     db = get_db()
-    row = db.execute(
-        """
-        SELECT m.*, d.name AS director
-        FROM movies AS m
-        LEFT JOIN directors AS d ON m.director_id = d.id
-        WHERE m.id = ?
-        """,
-        (movie_id,),
-    ).fetchone()
+    movie = fetch_movie_dict(db, movie_id)
 
-    if row is None:
+    if movie is None:
         return jsonify({"error": "Movie not found"}), 404
 
-    movie = dict(row)
-    movie["watched"] = bool(movie["watched"])
     return jsonify(movie)
 
 @app.route("/movies/<int:movie_id>/full", methods=["GET"])
@@ -371,28 +432,12 @@ def create_movie():
         return jsonify({"error": "Bad Request", "message": "Watched must be a boolean."}), 400
 
     conn = get_db()
-    if director_id is None:
-        clean_dir = director_name.strip()
-        existing_dir = conn.execute(
-            "SELECT id, name FROM directors WHERE LOWER(name) = LOWER(?)",
-            (clean_dir,),
-        ).fetchone()
-        if existing_dir:
-            director_id = existing_dir["id"]
-            clean_dir = existing_dir["name"]
-        else:
-            dir_cur = conn.execute("INSERT INTO directors (name) VALUES (?)", (clean_dir,))
-            director_id = dir_cur.lastrowid
-    else:
-        existing_dir = conn.execute(
-            "SELECT name FROM directors WHERE id = ?", (director_id,)
-        ).fetchone()
-        clean_dir = existing_dir["name"] if existing_dir else None
+    director_id, _ = resolve_director(conn, director_id=director_id, director_name=director_name)
 
     try:
         cursor = conn.execute(
             "INSERT INTO movies (title, year, director_id, watched, rating) VALUES (?, ?, ?, ?, ?)",
-            (title, year, director_id, int(watched), rating),
+            (title.strip(), year, director_id, int(watched), rating),
         )
         conn.commit()
     except sqlite3.IntegrityError:
@@ -404,19 +449,7 @@ def create_movie():
             409,
         )
 
-    new_id = cursor.lastrowid
-
-    new_movie = {
-        "id": new_id,
-        "title": title,
-        "year": year,
-        "director_id": director_id,
-        "director": clean_dir,
-        "watched": bool(watched),
-        "rating": rating,
-    }
-
-    return jsonify(new_movie), 201
+    return jsonify(fetch_movie_dict(conn, cursor.lastrowid)), 201
 
 @app.route("/movies/<int:movie_id>", methods=["PATCH"])
 def patch_movie(movie_id):
@@ -462,10 +495,18 @@ def patch_movie(movie_id):
         updates.append("rating = ?")
         values.append(rating)
 
+    db = get_db()
+    if "director" in data and "director_id" not in data:
+        d_name = data["director"]
+        if not isinstance(d_name, str) or not d_name.strip():
+            return jsonify({"error": "Bad Request", "message": "Director must be a non-empty string."}), 400
+        resolved_id, _ = resolve_director(db, director_name=d_name)
+        updates.append("director_id = ?")
+        values.append(resolved_id)
+
     if not updates:
         return jsonify({"error": "Bad Request", "message": "No valid fields provided to update."}), 400
 
-    db = get_db()
     values.append(movie_id)
     query = f"UPDATE movies SET {', '.join(updates)} WHERE id = ?"
     try:
@@ -485,11 +526,7 @@ def patch_movie(movie_id):
     if cursor.rowcount == 0:
         return jsonify({"error": "Movie not found"}), 404
 
-    row = db.execute("SELECT * FROM movies WHERE id = ?", (movie_id,)).fetchone()
-    movie = dict(row)
-    movie["watched"] = bool(movie["watched"])
-
-    return jsonify(movie), 200
+    return jsonify(fetch_movie_dict(db, movie_id)), 200
 
 @app.route("/movies/<int:movie_id>", methods=["PUT"])
 def update_movie(movie_id):
@@ -578,26 +615,31 @@ def update_movie(movie_id):
             error: "Not Found"
             message: "Movie not found"
    """
-    movie = next((m for m in movies if m["id"] == movie_id), None)
-    if movie is None:
-        return jsonify({"message": "Movie not found"}), 404
+    db = get_db()
+    existing = db.execute("SELECT id FROM movies WHERE id = ?", (movie_id,)).fetchone()
+    if existing is None:
+        return jsonify({"error": "Not Found", "message": "Movie not found"}), 404
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or {}
 
     title = data.get("title")
     director = data.get("director")
+    director_id = data.get("director_id")
     year = data.get("year")
     watched = data.get("watched")
     rating = data.get("rating")
 
-    if not title or not isinstance(title, str):
+    if not isinstance(title, str) or not title.strip():
         return jsonify({"error": "Bad Request", "message": "Title is required and must be a string."}), 400
 
-    if not director or not isinstance(director, str):
+    if director_id is not None:
+        if not isinstance(director_id, int) or isinstance(director_id, bool):
+            return jsonify({"error": "Bad Request", "message": "director_id must be an integer."}), 400
+    elif not isinstance(director, str) or not director.strip():
         return jsonify({"error": "Bad Request", "message": "Director is required and must be a string."}), 400
 
-    if year is None or not isinstance(year, (int, float)) or isinstance(year, bool):
-        return jsonify({"error": "Bad Request", "message": "Year is required and must be a number."}), 400
+    if year is None or not isinstance(year, int) or isinstance(year, bool):
+        return jsonify({"error": "Bad Request", "message": "Year is required and must be an integer."}), 400
 
     if watched is None or not isinstance(watched, bool):
         return jsonify({"error": "Bad Request", "message": "Watched is required and must be a boolean."}), 400
@@ -605,12 +647,17 @@ def update_movie(movie_id):
     if rating is not None and (not isinstance(rating, (int, float)) or isinstance(rating, bool)):
         return jsonify({"error": "Bad Request", "message": "Rating must be a number if provided."}), 400
 
-    movie["title"] = title
-    movie["director"] = director
-    movie["year"] = year
-    movie["watched"] = watched
-    movie["rating"] = rating
-    return jsonify(movie), 200
+    resolved_dir_id, _ = resolve_director(db, director_id=director_id, director_name=director)
+    try:
+        db.execute(
+            "UPDATE movies SET title = ?, year = ?, director_id = ?, watched = ?, rating = ? WHERE id = ?",
+            (title.strip(), year, resolved_dir_id, int(watched), rating, movie_id),
+        )
+        db.commit()
+    except sqlite3.IntegrityError:
+        return jsonify({"error": "Conflict", "message": "Movie violates a database constraint."}), 409
+
+    return jsonify(fetch_movie_dict(db, movie_id)), 200
 
 @app.route("/movies/<int:movie_id>", methods=["DELETE"])
 def delete_movie(movie_id):
@@ -701,22 +748,33 @@ def get_books():
               author: "Anna Ferrell"
               year: 2026
    """
-    filtered_books = books
+    db = get_db()
+    clauses = []
+    params = []
 
     title = request.args.get("title")
     author = request.args.get("author")
     year = request.args.get("year")
 
-    if title is not None:
-        filtered_books = [b for b in filtered_books if b["title"] == title]
+    if title:
+        clauses.append("LOWER(title) LIKE ?")
+        params.append(f"%{title.strip().lower()}%")
 
-    if author is not None:
-        filtered_books = [b for b in filtered_books if b["author"] == author]
+    if author:
+        clauses.append("LOWER(author) LIKE ?")
+        params.append(f"%{author.strip().lower()}%")
 
-    if year is not None:
-        filtered_books = [b for b in filtered_books if b["year"] == int(year)]
+    if year is not None and year != "":
+        try:
+            year_int = int(year)
+        except ValueError:
+            return jsonify({"error": "Bad Request", "message": "year must be an integer."}), 400
+        clauses.append("year = ?")
+        params.append(year_int)
 
-    return jsonify(filtered_books), 200
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    rows = db.execute(f"SELECT * FROM books {where} ORDER BY id ASC", params).fetchall()
+    return jsonify([book_to_dict(r) for r in rows]), 200
 
 @app.route("/books/<int:book_id>", methods=["GET"])
 def get_book(book_id):
@@ -765,12 +823,10 @@ def get_book(book_id):
             error: "Not Found"
             message: "Book not found"
    """
-    book = next((b for b in books if b["id"] == book_id), None)
-
-    if book is None:
-        return jsonify({"message": "Book not found"}), 404
-
-    return jsonify(book)
+    row = get_db().execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
+    if row is None:
+        return jsonify({"error": "Not Found", "message": "Book not found"}), 404
+    return jsonify(book_to_dict(row)), 200
 
 @app.route("/books", methods=["POST"])
 def create_book():
@@ -831,43 +887,19 @@ def create_book():
             error: "Bad Request"
             message: "Title is required and must be a string."
    """
-    
-    global next_book_id
+    data = request.get_json(silent=True) or {}
+    clean, err = validate_book(data)
+    if err:
+        return jsonify({"error": "Bad Request", "message": err}), 400
 
-    data = request.get_json() or {}
-
-    title = data.get("title")
-    author = data.get("author")
-    year = data.get("year")
-
-    if not title or not isinstance(title, str):
-        return jsonify({
-            "error": "Bad Request",
-            "message": "Title is required and must be a string."
-        }), 400
-
-    if not author or not isinstance(author, str):
-        return jsonify({
-            "error": "Bad Request",
-            "message": "Author is required and must be a string."
-        }), 400
-
-    if year is None or not isinstance(year, (int, float)) or isinstance(year, bool):
-        return jsonify({
-            "error": "Bad Request",
-            "message": "Year is required and must be a number."
-        }), 400
-
-    new_book = {
-        "id": next_book_id,
-        "title": title,
-        "author": author,
-        "year": year
-    }
-    next_book_id += 1
-    books.append(new_book)
-
-    return jsonify(new_book), 201
+    db = get_db()
+    cur = db.execute(
+        "INSERT INTO books (title, author, year, read, rating) VALUES (?, ?, ?, ?, ?)",
+        (clean["title"], clean["author"], clean["year"], int(clean["read"]), clean["rating"]),
+    )
+    db.commit()
+    row = db.execute("SELECT * FROM books WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return jsonify(book_to_dict(row)), 201
 
 @app.route("/books/<int:book_id>", methods=["PUT"])
 def update_book(book_id):
@@ -945,31 +977,23 @@ def update_book(book_id):
             error: "Not Found"
             message: "Book not found"
    """
-    book = next((b for b in books if b["id"] == book_id), None)
-    if book is None:
-        return jsonify({"message": "Book not found"}), 404
+    db = get_db()
+    existing = db.execute("SELECT id FROM books WHERE id = ?", (book_id,)).fetchone()
+    if existing is None:
+        return jsonify({"error": "Not Found", "message": "Book not found"}), 404
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or {}
+    clean, err = validate_book(data)
+    if err:
+        return jsonify({"error": "Bad Request", "message": err}), 400
 
-    title = data.get("title")
-    author = data.get("author")
-    year = data.get("year")
-
-    if not title or not isinstance(title, str):
-        return jsonify({"error": "Bad Request", "message": "Title is required and must be a string."}), 400
-
-    if not author or not isinstance(author, str):
-        return jsonify({"error": "Bad Request", "message": "Author is required and must be a string."}), 400
-
-    if year is None or not isinstance(year, (int, float)) or isinstance(year, bool):
-        return jsonify({"error": "Bad Request", "message": "Year is required and must be a number."}), 400
-
-
-    book["title"] = title
-    book["author"] = author
-    book["year"] = year
-
-    return jsonify(book), 200
+    db.execute(
+        "UPDATE books SET title = ?, author = ?, year = ?, read = ?, rating = ? WHERE id = ?",
+        (clean["title"], clean["author"], clean["year"], int(clean["read"]), clean["rating"], book_id),
+    )
+    db.commit()
+    row = db.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
+    return jsonify(book_to_dict(row)), 200
 
 @app.route("/books/<int:book_id>", methods=["DELETE"])
 def delete_book(book_id):
@@ -1001,15 +1025,11 @@ def delete_book(book_id):
             error: "Not Found"
             message: "Book not found"
    """
-    book = next((b for b in books if b["id"] == book_id), None)
-
-    if book is None:
-        return jsonify({
-            "error": "Not Found",
-            "message": "Book not found"
-        }), 404
-
-    books.remove(book)
+    db = get_db()
+    cur = db.execute("DELETE FROM books WHERE id = ?", (book_id,))
+    db.commit()
+    if cur.rowcount == 0:
+        return jsonify({"error": "Not Found", "message": "Book not found"}), 404
     return make_response("", 204)
 
 if __name__ == "__main__":

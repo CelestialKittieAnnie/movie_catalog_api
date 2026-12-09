@@ -22,12 +22,13 @@
   .section-head h2{margin:0;font-size:18px}
   .toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
   input{font:inherit;background:#0c0f1c;border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:8px 12px}
+  .chk{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:14px;white-space:nowrap}
   button{font:inherit;background:var(--accent);color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
   button.secondary{background:transparent;border:1px solid var(--line);color:var(--ink)}
   button.danger{background:transparent;border:1px solid var(--bad);color:var(--bad);padding:4px 10px;font-size:12px}
   button.small{padding:4px 10px;font-size:12px}
   form.inline-form{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
-  form.inline-form input{flex:1;min-width:130px}
+  form.inline-form input[type="text"],form.inline-form input:not([type]){flex:1;min-width:130px}
   form.inline-form input[type="number"]{max-width:110px}
   .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}
   .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:8px;align-content:start}
@@ -46,7 +47,6 @@
       <button type="button" class="pill" data-section="movies">🎬 Movies</button>
       <button type="button" class="pill" data-section="tv_shows">📺 TV Shows</button>
       <button type="button" class="pill" data-section="books">📚 Books</button>
-      <a class="pill" href="/add">+ Add Movie</a>
       <a class="pill" href="/apidocs">Swagger Docs</a>
     </nav>
     <span id="status">ready</span>
@@ -58,9 +58,18 @@
         <h2>🎬 Movies</h2>
         <div class="toolbar">
           <input id="movie-filter" placeholder="Filter by director…" autocomplete="off">
-          <a class="pill" href="/add">+ Add Movie</a>
         </div>
       </div>
+      <form id="movie-form" class="inline-form">
+        <input type="hidden" name="id">
+        <input name="title" placeholder="Movie Title" required>
+        <input name="director" placeholder="Director" required>
+        <input name="year" type="number" placeholder="Year" required>
+        <input name="rating" type="number" step="0.1" min="0" max="10" placeholder="Rating">
+        <label class="chk"><input type="checkbox" name="watched"> Watched</label>
+        <button id="movie-submit-btn" type="submit">Add Movie</button>
+        <button id="movie-cancel-btn" type="button" class="secondary" hidden>Cancel</button>
+      </form>
       <div id="movies-list" class="grid"></div>
     </section>
 
@@ -91,10 +100,14 @@
         </div>
       </div>
       <form id="book-form" class="inline-form">
+        <input type="hidden" name="id">
         <input name="title" placeholder="Book Title" required>
         <input name="author" placeholder="Author" required>
         <input name="year" type="number" placeholder="Year" required>
-        <button type="submit">Add Book</button>
+        <input name="rating" type="number" step="0.1" min="0" max="10" placeholder="Rating">
+        <label class="chk"><input type="checkbox" name="read"> Read</label>
+        <button id="book-submit-btn" type="submit">Add Book</button>
+        <button id="book-cancel-btn" type="button" class="secondary" hidden>Cancel</button>
       </form>
       <div id="books-list" class="grid"></div>
     </section>
@@ -133,11 +146,16 @@
   });
 
   // Movies
+  let moviesCache = [];
   const movieCard = m => `<div class="card">
     <h3>${esc(m.title)}</h3>
     <div class="meta">${esc(m.director || "Director #" + m.director_id)} · ${esc(m.year)} · Rating: ${m.rating != null ? esc(m.rating) : "N/A"}</div>
     <div class="card-actions">
       <span class="badge ${m.watched ? "seen" : ""}">${m.watched ? "watched" : "unwatched"}</span>
+      <div class="toolbar">
+        <button type="button" class="secondary small" data-edit-movie="${m.id}">Edit</button>
+        <button type="button" class="danger" data-del-movie="${m.id}">Delete</button>
+      </div>
     </div>
   </div>`;
 
@@ -145,10 +163,66 @@
     const q = $("#movie-filter").value.trim();
     const path = q ? `/movies?director=${encodeURIComponent(q)}` : "/movies";
     const { data } = await api("GET", path);
-    const movies = data || [];
-    $("#movies-list").innerHTML = movies.length ? movies.map(movieCard).join("") : '<p class="meta">No matching movies.</p>';
+    moviesCache = data || [];
+    $("#movies-list").innerHTML = moviesCache.length ? moviesCache.map(movieCard).join("") : '<p class="meta">No matching movies.</p>';
   }
   $("#movie-filter").addEventListener("input", loadMovies);
+
+  function resetMovieForm() {
+    const f = $("#movie-form");
+    f.reset();
+    f.id.value = "";
+    $("#movie-submit-btn").textContent = "Add Movie";
+    $("#movie-cancel-btn").hidden = true;
+  }
+
+  $("#movie-cancel-btn").addEventListener("click", resetMovieForm);
+
+  $("#movie-form").addEventListener("submit", async e => {
+    e.preventDefault();
+    const f = e.target;
+    const body = {
+      title: f.title.value.trim(),
+      director: f.director.value.trim(),
+      year: parseInt(f.year.value, 10),
+      watched: f.watched.checked,
+      rating: f.rating.value !== "" ? parseFloat(f.rating.value) : null
+    };
+    const editId = f.id.value;
+    const res = editId
+      ? await api("PUT", `/movies/${editId}`, body)
+      : await api("POST", "/movies", body);
+    if (res.status === 200 || res.status === 201) {
+      resetMovieForm();
+      loadMovies();
+    }
+  });
+
+  $("#movies-list").addEventListener("click", async e => {
+    const editBtn = e.target.closest("[data-edit-movie]");
+    if (editBtn) {
+      const id = Number(editBtn.dataset.editMovie);
+      const item = moviesCache.find(m => m.id === id);
+      if (item) {
+        const f = $("#movie-form");
+        f.id.value = item.id;
+        f.title.value = item.title;
+        f.director.value = item.director || "";
+        f.year.value = item.year;
+        f.rating.value = item.rating != null ? item.rating : "";
+        f.watched.checked = Boolean(item.watched);
+        $("#movie-submit-btn").textContent = "Save Changes";
+        $("#movie-cancel-btn").hidden = false;
+      }
+      return;
+    }
+    const delBtn = e.target.closest("[data-del-movie]");
+    if (delBtn) {
+      const id = Number(delBtn.dataset.delMovie);
+      const { status } = await api("DELETE", `/movies/${id}`);
+      if (status === 204) loadMovies();
+    }
+  });
 
   // TV Shows
   let tvShowsCache = [];
@@ -230,12 +304,16 @@
   });
 
   // Books
+  let booksCache = [];
   const bookCard = b => `<div class="card">
     <h3>${esc(b.title)}</h3>
-    <div class="meta">${esc(b.author)} · ${esc(b.year)}</div>
+    <div class="meta">${esc(b.author)} · ${esc(b.year)} · Rating: ${b.rating != null ? esc(b.rating) : "N/A"}</div>
     <div class="card-actions">
-      <span class="badge">Book #${esc(b.id)}</span>
-      <button type="button" class="danger" data-del-book="${b.id}">Delete</button>
+      <span class="badge ${b.read ? "seen" : ""}">${b.read ? "read" : "unread"}</span>
+      <div class="toolbar">
+        <button type="button" class="secondary small" data-edit-book="${b.id}">Edit</button>
+        <button type="button" class="danger" data-del-book="${b.id}">Delete</button>
+      </div>
     </div>
   </div>`;
 
@@ -243,10 +321,20 @@
     const q = $("#book-filter").value.trim();
     const path = q ? `/books?author=${encodeURIComponent(q)}` : "/books";
     const { data } = await api("GET", path);
-    const books = data || [];
-    $("#books-list").innerHTML = books.length ? books.map(bookCard).join("") : '<p class="meta">No matching books.</p>';
+    booksCache = data || [];
+    $("#books-list").innerHTML = booksCache.length ? booksCache.map(bookCard).join("") : '<p class="meta">No matching books.</p>';
   }
   $("#book-filter").addEventListener("input", loadBooks);
+
+  function resetBookForm() {
+    const f = $("#book-form");
+    f.reset();
+    f.id.value = "";
+    $("#book-submit-btn").textContent = "Add Book";
+    $("#book-cancel-btn").hidden = true;
+  }
+
+  $("#book-cancel-btn").addEventListener("click", resetBookForm);
 
   $("#book-form").addEventListener("submit", async e => {
     e.preventDefault();
@@ -254,13 +342,38 @@
     const body = {
       title: f.title.value.trim(),
       author: f.author.value.trim(),
-      year: parseInt(f.year.value, 10)
+      year: parseInt(f.year.value, 10),
+      read: f.read.checked,
+      rating: f.rating.value !== "" ? parseFloat(f.rating.value) : null
     };
-    const { status } = await api("POST", "/books", body);
-    if (status === 201) { f.reset(); loadBooks(); }
+    const editId = f.id.value;
+    const res = editId
+      ? await api("PUT", `/books/${editId}`, body)
+      : await api("POST", "/books", body);
+    if (res.status === 200 || res.status === 201) {
+      resetBookForm();
+      loadBooks();
+    }
   });
 
   $("#books-list").addEventListener("click", async e => {
+    const editBtn = e.target.closest("[data-edit-book]");
+    if (editBtn) {
+      const id = Number(editBtn.dataset.editBook);
+      const item = booksCache.find(b => b.id === id);
+      if (item) {
+        const f = $("#book-form");
+        f.id.value = item.id;
+        f.title.value = item.title;
+        f.author.value = item.author;
+        f.year.value = item.year;
+        f.rating.value = item.rating != null ? item.rating : "";
+        f.read.checked = Boolean(item.read);
+        $("#book-submit-btn").textContent = "Save Changes";
+        $("#book-cancel-btn").hidden = false;
+      }
+      return;
+    }
     const delBtn = e.target.closest("[data-del-book]");
     if (delBtn) {
       const id = Number(delBtn.dataset.delBook);

@@ -16,34 +16,44 @@
   input{font:inherit;background:#0c0f1c;border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:9px 12px}
   button{font:inherit;background:var(--accent);color:#fff;border:0;border-radius:8px;padding:9px 14px;cursor:pointer}
   form{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
-  form input[name=title],form input[name=director]{flex:1;min-width:140px}
+  form input[name=title],form input[name=director],form input[name=genre]{flex:1;min-width:140px}
   form input[name=year]{width:100px}
-  .chk{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:14px}
+  .chk,.file-label{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:14px}
   .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:8px}
+  .card.rating-gold{border-color:#f5c842;box-shadow:0 0 8px rgba(245,200,66,0.45)}
+  .card.rating-green{border-color:#3ddc97;box-shadow:0 0 8px rgba(61,220,151,0.4)}
+  .card.rating-orange{border-color:#ff5a00;box-shadow:0 0 8px rgba(255,90,0,0.55)}
+  .card.rating-red{border-color:#ff6b6b;box-shadow:0 0 8px rgba(255,107,107,0.45)}
+  .cover-wrap{display:flex;justify-content:center}
+  .cover-img{display:block;width:150px;height:225px;object-fit:cover;border-radius:8px;border:1px solid var(--line);background:#0c0f1c}
   .card h3{margin:0 0 4px;font-size:16px}
   .meta{color:var(--muted);font-size:14px}
-  .badge{display:inline-block;margin-top:10px;font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+  .badge{display:inline-block;margin-top:4px;font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);justify-self:start}
   .badge.seen{color:var(--ok);border-color:var(--ok)}
 </style>
+<link rel="stylesheet" href="/static/classical_theme.css">
 </head>
 <body>
-  <header><h1>🎬 My Movies</h1><span id="status">ready</span></header>
+  <header><h1>Classical Media Organizer — Movies</h1><span id="status">Ready</span></header>
   <main>
     <form id="form">
       <input name="title" placeholder="Title" required>
       <input name="director" placeholder="Director" required>
+      <input name="genre" placeholder="Genre" required>
       <input name="year" type="number" placeholder="Year" required>
       <input name="rating" type="number" step="0.1" min="0" max="10" placeholder="Rating">
       <label class="chk"><input type="checkbox" name="watched"> watched</label>
-      <button type="submit">Add movie</button>
+      <input name="cover_url" type="url" placeholder="Cover Image URL">
+      <input name="web_url" type="url" placeholder="Active Web URL" required>
+      <button type="submit">Add Movie</button>
     </form>
     <div id="list" class="grid"></div>
   </main>
 <script>
   const $ = s => document.querySelector(s);
   const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-  const show = (m, p, status, ok) => { const s = $("#status"); s.className = ok ? "" : "err"; s.innerHTML = `${m} ${p} → <b>${status}</b>`; };
+  const show = (m, p, status, ok) => { const s = $("#status"); s.className = ok ? "" : "err"; s.innerHTML = `${esc(m)} ${esc(p)} → <b>${status}</b>`; };
 
   async function api(method, path, body) {
     const res = await fetch(path, {
@@ -56,9 +66,21 @@
     return { status: res.status, data };
   }
 
-  const card = m => `<div class="card">
+  function cardBorderClass(isCompleted, rating) {
+    void isCompleted;
+    if (rating === null || rating === undefined || rating === "") return "";
+    const r = Number(rating);
+    if (Number.isNaN(r)) return "";
+    if (r >= 9) return "rating-gold";
+    if (r >= 6) return "rating-green";
+    if (r >= 5) return "rating-orange";
+    return "rating-red";
+  }
+
+  const card = m => `<div class="card ${cardBorderClass(m.watched, m.rating)}">
+    ${m.cover_url ? `<div class="cover-wrap"><img class="cover-img" src="${esc(m.cover_url)}" alt="${esc(m.title)} cover"></div>` : ""}
     <h3>${esc(m.title)}</h3>
-    <div class="meta">${esc(m.director)} · ${m.year}</div>
+    <div class="meta">${esc(m.director || "")} · ${esc(m.genre || "Uncategorized")} · ${esc(m.year)}</div>
     <span class="badge ${m.watched ? "seen" : ""}">${m.watched ? "watched" : "unwatched"}</span>
   </div>`;
 
@@ -71,7 +93,16 @@
   $("#form").addEventListener("submit", async e => {
     e.preventDefault();
     const f = e.target;
-    const body = { title: f.title.value, director: f.director.value, year: Number(f.year.value), watched: f.watched.checked, rating: f.rating && f.rating.value ? Number(f.rating.value) : undefined };
+    const body = {
+      title: f.title.value,
+      director: f.director.value,
+      genre: f.genre.value,
+      year: Number(f.year.value),
+      watched: f.watched.checked,
+      rating: f.rating && f.rating.value ? Number(f.rating.value) : undefined,
+      cover_url: f.cover_url.value.trim() || null,
+      web_url: f.web_url.value.trim() || null
+    };
     const { status } = await api("POST", "/movies", body);
     if (status === 201) { f.reset(); load(); }
   });

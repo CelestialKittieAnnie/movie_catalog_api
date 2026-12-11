@@ -1,22 +1,155 @@
+import json
+import ipaddress
+import re
+import socket
+import ssl
 import sqlite3
-from flask import Flask, jsonify, send_from_directory, request, make_response
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from flask import Flask, jsonify, send_from_directory, request, make_response, Response, stream_with_context
 from flasgger import Swagger
-from db import get_db, close_db, ensure_db
+from werkzeug.utils import secure_filename
+from db import (
+    ALL_COVER_CATEGORIES,
+    COVERS_DIR,
+    close_db,
+    ensure_db,
+    get_db,
+    parse_collection_refs,
+    validate_cover_url,
+    validate_web_url,
+)
 from tv_shows_routes import tv_shows_bp
+from tv_seasons_routes import tv_seasons_bp
+from comic_volumes_routes import comic_volumes_bp
+from movie_book_media_routes import movie_book_media_bp
+from media_routes import register_media_blueprints
+from collections_routes import collections_bp
+from media_storage import (
+    delete_book_media,
+    delete_movie_media,
+    is_direct_media_url,
+    serialize_book_row,
+    serialize_movie_row,
+    validate_media_url,
+)
 import os
+
+ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"}
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 app = Flask(__name__)
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 app.config["SWAGGER"] = {
-    "title": "Media Catalog API",
+    "title": "Classical Media Organizer API",
     "uiversion": 3,
 }
 swagger = Swagger(app)
 app.register_blueprint(tv_shows_bp)
+app.register_blueprint(tv_seasons_bp)
+app.register_blueprint(comic_volumes_bp)
+app.register_blueprint(movie_book_media_bp)
+register_media_blueprints(app)
+app.register_blueprint(collections_bp)
 app.teardown_appcontext(close_db)
 ensure_db(seed=True)
+
+
+def _is_public_remote_url(url):
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    try:
+        addresses = socket.getaddrinfo(
+            parsed.hostname,
+            parsed.port or (443 if parsed.scheme == "https" else 80),
+            type=socket.SOCK_STREAM,
+        )
+    except (socket.gaierror, ValueError):
+        return False
+    return bool(addresses) and all(
+        ipaddress.ip_address(info[4][0]).is_global for info in addresses
+    )
+
+
+@app.route("/api/media_proxy", methods=["GET"])
+def proxy_direct_media():
+    """Stream direct media through bounded byte-range chunks."""
+    media_url = request.args.get("url")
+    if not is_direct_media_url(media_url) or not _is_public_remote_url(media_url):
+        return jsonify({"error": "Bad Request", "message": "A direct http(s) media URL is required."}), 400
+
+    range_header = request.headers.get("Range")
+    match = urllib.parse.urlsplit(media_url)
+    if not match.scheme:
+        return jsonify({"error": "Bad Request", "message": "A direct http(s) media URL is required."}), 400
+
+    chunk_size = 8 * 1024 * 1024
+    upstream_range = range_header
+    if range_header == "bytes=0-0":
+        upstream_range = "bytes=0-1048575"
+    elif range_header:
+        range_match = re.match(r"bytes=(\d*)-(\d*)", range_header.strip())
+        if range_match:
+            start_s, end_s = range_match.groups()
+            if start_s:
+                start = int(start_s)
+                end = int(end_s) if end_s else start + chunk_size - 1
+                end = min(end, start + chunk_size - 1)
+                upstream_range = f"bytes={start}-{end}"
+
+    headers = {
+        "Accept-Encoding": "identity",
+        "User-Agent": "ClassicalMediaOrganizer/1.0",
+    }
+    if upstream_range:
+        headers["Range"] = upstream_range
+
+    try:
+        ssl_context = ssl.create_default_context()
+        system_cert_path = "/etc/ssl/cert.pem"
+        if os.path.exists(system_cert_path):
+            ssl_context.load_verify_locations(system_cert_path)
+        upstream = urllib.request.urlopen(
+            urllib.request.Request(media_url, headers=headers),
+            timeout=30,
+            context=ssl_context,
+        )
+    except urllib.error.HTTPError as exc:
+        return jsonify({"error": "Bad Gateway", "message": f"Media server returned HTTP {exc.code}."}), 502
+    except (urllib.error.URLError, TimeoutError) as exc:
+        return jsonify({"error": "Bad Gateway", "message": f"Media server could not be reached: {exc.reason if hasattr(exc, 'reason') else exc}"}), 502
+
+    content_type = upstream.headers.get("Content-Type") or "application/octet-stream"
+    content_length = upstream.headers.get("Content-Length")
+    content_range = upstream.headers.get("Content-Range")
+
+    def stream():
+        try:
+            while True:
+                chunk = upstream.read(256 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            upstream.close()
+
+    resp = Response(
+        stream_with_context(stream()),
+        status=upstream.status,
+        mimetype=content_type,
+        direct_passthrough=True,
+    )
+    resp.headers["Accept-Ranges"] = "bytes"
+    resp.headers["Cache-Control"] = "public, max-age=3600"
+    if content_length:
+        resp.headers["Content-Length"] = content_length
+    if content_range:
+        resp.headers["Content-Range"] = content_range
+    return resp
 
 
 def resolve_director(conn, director_id=None, director_name=None):
@@ -48,21 +181,35 @@ def fetch_movie_dict(conn, movie_id):
     ).fetchone()
     if row is None:
         return None
-    movie = dict(row)
-    movie["watched"] = bool(movie["watched"])
-    return movie
+    return serialize_movie_row(row)
 
 
 def book_to_dict(row):
     """Serialize a sqlite3.Row from books into a JSON-ready dict."""
-    return {
-        "id": row["id"],
-        "title": row["title"],
-        "author": row["author"],
-        "year": row["year"],
-        "read": bool(row["read"]),
-        "rating": row["rating"],
-    }
+    return serialize_book_row(row)
+
+
+def _validate_movie_media_fields(data):
+    video_url, vid_err = validate_media_url(data.get("video_url"), "/videos/", "video_url")
+    if vid_err:
+        return None, None, None, vid_err
+    original_video_path = data.get("original_video_path")
+    if original_video_path is not None and not isinstance(original_video_path, str):
+        return None, None, None, "original_video_path must be a string."
+    duration_seconds = data.get("duration_seconds")
+    if duration_seconds is not None and (
+        not isinstance(duration_seconds, (int, float)) or isinstance(duration_seconds, bool)
+    ):
+        return None, None, None, "duration_seconds must be a number if provided."
+    if not video_url:
+        original_video_path = None
+        duration_seconds = None
+    return (
+        video_url,
+        original_video_path,
+        round(float(duration_seconds), 2) if duration_seconds is not None else None,
+        None,
+    )
 
 
 def validate_book(data):
@@ -74,6 +221,15 @@ def validate_book(data):
     year = data.get("year")
     read = data.get("read", False)
     rating = data.get("rating")
+    cover_url, cover_err = validate_cover_url(data.get("cover_url"))
+    web_url, web_err = validate_web_url(data.get("web_url"))
+    has_file_fields = ("file_url" in data) or ("pages" in data)
+    file_url, file_err = validate_media_url(data.get("file_url"), "/books_files/", "file_url")
+    original_file_path = data.get("original_file_path")
+    fmt = data.get("format")
+    total_pages = data.get("total_pages", 0)
+    pages = data.get("pages")
+
     if not isinstance(title, str) or not title.strip():
         return None, "Title is required and must be a string."
     if not isinstance(author, str) or not author.strip():
@@ -84,25 +240,114 @@ def validate_book(data):
         return None, "Read must be a boolean."
     if rating is not None and (not isinstance(rating, (int, float)) or isinstance(rating, bool)):
         return None, "Rating must be a number if provided."
-    return {
+    if cover_err:
+        return None, cover_err
+    if web_err:
+        return None, web_err
+    if file_err:
+        return None, file_err
+    if original_file_path is not None and not isinstance(original_file_path, str):
+        return None, "original_file_path must be a string."
+    if fmt is not None and not isinstance(fmt, str):
+        return None, "format must be a string."
+    if total_pages is None:
+        total_pages = 0
+    if not isinstance(total_pages, int) or isinstance(total_pages, bool) or total_pages < 0:
+        return None, "total_pages must be a non-negative integer."
+    if pages is not None and not isinstance(pages, list):
+        return None, "pages must be a list."
+
+    pages_manifest_json = None
+    if pages is not None:
+        total_pages = len(pages)
+        pages_manifest_json = json.dumps(pages)
+
+    clean = {
         "title": title.strip(),
         "author": author.strip(),
         "year": year,
         "read": read,
         "rating": float(rating) if rating is not None else None,
-    }, None
+        "cover_url": cover_url,
+        "web_url": web_url,
+        "has_file_fields": has_file_fields,
+        "file_url": file_url,
+        "original_file_path": original_file_path if file_url else None,
+        "format": fmt.strip().upper() if (file_url and fmt) else None,
+        "total_pages": total_pages if file_url else 0,
+        "pages_manifest_json": pages_manifest_json if file_url else None,
+    }
+    return clean, None
 
 
 @app.after_request
 def add_no_cache_headers(response):
-    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-    response.headers["Pragma"] = "no-cache"
+    if (
+        response.status_code != 206
+        and not request.path.startswith("/videos/")
+        and not request.path.startswith("/comics_files/")
+        and not request.path.startswith("/books_files/")
+    ):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
     return response
 
 
 @app.route("/")
 def home():
     return send_from_directory(BASE_DIR, "index.html")
+
+
+@app.route("/api/covers/<category>", methods=["POST"])
+def upload_cover(category):
+    """
+    Upload cover art for any catalog category
+    ---
+    tags:
+      - Covers
+    consumes:
+      - multipart/form-data
+    parameters:
+      - name: category
+        in: path
+        type: string
+        required: true
+      - name: cover
+        in: formData
+        type: file
+        required: true
+    responses:
+      201:
+        description: Cover uploaded
+      400:
+        description: Invalid file
+      404:
+        description: Unknown category
+    """
+    if category not in ALL_COVER_CATEGORIES:
+        return jsonify({"error": "Not Found", "message": "Unknown media category."}), 404
+
+    uploaded = request.files.get("cover") or request.files.get("file")
+    if uploaded is None or not uploaded.filename:
+        return jsonify({"error": "Bad Request", "message": "No image file provided."}), 400
+
+    safe_name = secure_filename(uploaded.filename)
+    _, ext = os.path.splitext(safe_name)
+    if not safe_name or ext.lower() not in ALLOWED_IMAGE_EXTENSIONS:
+        return jsonify({"error": "Bad Request", "message": "File must be a valid image (.png, .jpg, .jpeg, .webp, .gif, .avif)."}), 400
+
+    target_dir = os.path.join(COVERS_DIR, category)
+    os.makedirs(target_dir, exist_ok=True)
+    stored_name = f"{uuid.uuid4().hex[:12]}_{safe_name}"
+    uploaded.save(os.path.join(target_dir, stored_name))
+    return jsonify({"cover_url": f"/covers/{category}/{stored_name}"}), 201
+
+
+@app.route("/covers/<category>/<path:filename>", methods=["GET"])
+def serve_cover(category, filename):
+    if category not in ALL_COVER_CATEGORIES:
+        return jsonify({"error": "Not Found", "message": "Unknown media category."}), 404
+    return send_from_directory(os.path.join(COVERS_DIR, category), filename)
 
 @app.route("/movies", methods=["GET"])
 def get_movies():
@@ -122,6 +367,11 @@ def get_movies():
         type: string
         required: false
         description: Filter movies by director name
+      - name: genre
+        in: query
+        type: string
+        required: false
+        description: Filter movies by genre
       - name: year
         in: query
         type: integer
@@ -151,6 +401,8 @@ def get_movies():
                 type: string
               director:
                 type: string
+              genre:
+                type: string
               year:
                 type: integer
               watched:
@@ -162,6 +414,7 @@ def get_movies():
             - id: 1
               title: "The Lord of the Rings: The Fellowship of the Ring"
               director: "Peter Jackson"
+              genre: "Fantasy"
               year: 2001
               watched: true
               rating: 8.8
@@ -169,6 +422,7 @@ def get_movies():
     db = get_db()
     raw_min = request.args.get("min_rating")
     director_filter = request.args.get("director")
+    genre_filter = request.args.get("genre")
 
     clauses = []
     params = []
@@ -189,6 +443,13 @@ def get_movies():
         clauses.append("LOWER(d.name) LIKE ?")
         params.append(f"%{director_filter.strip().lower()}%")
 
+    if genre_filter:
+        clauses.append("LOWER(m.genre) LIKE ?")
+        params.append(f"%{genre_filter.strip().lower()}%")
+
+    if request.args.get("ungrouped") == "true":
+        clauses.append("m.collection_id IS NULL")
+
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     cursor = db.execute(
         f"""
@@ -202,15 +463,7 @@ def get_movies():
     )
 
     rows = cursor.fetchall()
-
-    movies_list = []
-    for row in rows:
-        movie = dict(row)
-        # keep API contract: watched as true/false, not 0/1
-        movie["watched"] = bool(movie["watched"])
-        movies_list.append(movie)
-
-    return jsonify(movies_list), 200
+    return jsonify([serialize_movie_row(row) for row in rows]), 200
 
 
 @app.route("/movies/<int:movie_id>", methods=["GET"])
@@ -351,12 +604,15 @@ def create_movie():
           required:
             - title
             - director
+            - genre
             - year
             - watched
           properties:
             title:
               type: string
             director:
+              type: string
+            genre:
               type: string
             year:
               type: integer
@@ -375,6 +631,8 @@ def create_movie():
             title:
               type: string
             director:
+              type: string
+            genre:
               type: string
             year:
               type: integer
@@ -410,8 +668,11 @@ def create_movie():
     year = data.get("year")
     director_id = data.get("director_id")
     director_name = data.get("director")
+    genre = data.get("genre")
     rating = data.get("rating")
     watched = data.get("watched", False)
+    cover_url, cover_err = validate_cover_url(data.get("cover_url"))
+    web_url, web_err = validate_web_url(data.get("web_url"))
 
     if not title or not isinstance(title, str):
         return jsonify({"error": "Bad Request", "message": "Title is required and must be a string."}), 400
@@ -425,19 +686,50 @@ def create_movie():
     elif not director_name or not isinstance(director_name, str) or not director_name.strip():
         return jsonify({"error": "Bad Request", "message": "director_id (integer) or director (string) is required."}), 400
 
+    if not isinstance(genre, str) or not genre.strip():
+        return jsonify({"error": "Bad Request", "message": "Genre is required and must be a string."}), 400
+
     if rating is not None and (not isinstance(rating, (int, float)) or isinstance(rating, bool)):
         return jsonify({"error": "Bad Request", "message": "Rating must be a number if provided."}), 400
 
     if not isinstance(watched, bool):
         return jsonify({"error": "Bad Request", "message": "Watched must be a boolean."}), 400
 
+    if cover_err:
+        return jsonify({"error": "Bad Request", "message": cover_err}), 400
+    if web_err:
+        return jsonify({"error": "Bad Request", "message": web_err}), 400
+
+    video_url, orig_video_path, dur_seconds, vid_err = _validate_movie_media_fields(data)
+    if vid_err:
+        return jsonify({"error": "Bad Request", "message": vid_err}), 400
+
     conn = get_db()
+    col_id, sub_id, ref_err = parse_collection_refs(conn, "movies", data)
+    if ref_err:
+        return jsonify({"error": "Bad Request", "message": ref_err}), 400
     director_id, _ = resolve_director(conn, director_id=director_id, director_name=director_name)
 
     try:
         cursor = conn.execute(
-            "INSERT INTO movies (title, year, director_id, watched, rating) VALUES (?, ?, ?, ?, ?)",
-            (title.strip(), year, director_id, int(watched), rating),
+            "INSERT INTO movies (title, genre, year, director_id, watched, rating, cover_url, web_url, collection_id, subcollection_id,"
+            " video_url, original_video_path, duration_seconds, last_position_seconds, in_progress)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)",
+            (
+                title.strip(),
+                genre.strip(),
+                year,
+                director_id,
+                int(watched),
+                rating,
+                cover_url,
+                web_url,
+                col_id,
+                sub_id,
+                video_url,
+                orig_video_path,
+                dur_seconds,
+            ),
         )
         conn.commit()
     except sqlite3.IntegrityError:
@@ -481,12 +773,24 @@ def patch_movie(movie_id):
         updates.append("director_id = ?")
         values.append(director_id)
 
+    if "genre" in data:
+        genre = data["genre"]
+        if not isinstance(genre, str) or not genre.strip():
+            return jsonify({"error": "Bad Request", "message": "Genre must be a non-empty string."}), 400
+        updates.append("genre = ?")
+        values.append(genre.strip())
+
+    db = get_db()
+
     if "watched" in data:
         watched = data["watched"]
         if not isinstance(watched, bool):
             return jsonify({"error": "Bad Request", "message": "Watched must be a boolean."}), 400
         updates.append("watched = ?")
         values.append(int(watched))
+        if watched:
+            updates.extend(["in_progress = ?", "last_position_seconds = ?"])
+            values.extend([0, 0.0])
 
     if "rating" in data:
         rating = data["rating"]
@@ -495,7 +799,47 @@ def patch_movie(movie_id):
         updates.append("rating = ?")
         values.append(rating)
 
-    db = get_db()
+    if "cover_url" in data:
+        cover_url, cover_err = validate_cover_url(data["cover_url"])
+        if cover_err:
+            return jsonify({"error": "Bad Request", "message": cover_err}), 400
+        updates.append("cover_url = ?")
+        values.append(cover_url)
+
+    if "web_url" in data:
+        web_url, web_err = validate_web_url(data["web_url"])
+        if web_err:
+            return jsonify({"error": "Bad Request", "message": web_err}), 400
+        updates.append("web_url = ?")
+        values.append(web_url)
+
+    if "video_url" in data:
+        video_url, orig_video_path, dur_seconds, vid_err = _validate_movie_media_fields(data)
+        if vid_err:
+            return jsonify({"error": "Bad Request", "message": vid_err}), 400
+        updates.extend([
+            "video_url = ?",
+            "original_video_path = ?",
+            "duration_seconds = ?",
+            "last_position_seconds = ?",
+            "in_progress = ?",
+        ])
+        values.extend([video_url, orig_video_path, dur_seconds, 0.0, 0])
+
+    if "collection_id" in data or "subcollection_id" in data:
+        existing_row = db.execute("SELECT collection_id, subcollection_id FROM movies WHERE id = ?", (movie_id,)).fetchone()
+        if existing_row is None:
+            return jsonify({"error": "Movie not found"}), 404
+        merged = {
+            "collection_id": data.get("collection_id", existing_row["collection_id"]),
+            "subcollection_id": data.get("subcollection_id", existing_row["subcollection_id"] if "collection_id" not in data else None),
+        }
+        col_id, sub_id, ref_err = parse_collection_refs(db, "movies", merged)
+        if ref_err:
+            return jsonify({"error": "Bad Request", "message": ref_err}), 400
+        updates.extend(["collection_id = ?", "subcollection_id = ?"])
+        values.extend([col_id, sub_id])
+
     if "director" in data and "director_id" not in data:
         d_name = data["director"]
         if not isinstance(d_name, str) or not d_name.strip():
@@ -616,7 +960,11 @@ def update_movie(movie_id):
             message: "Movie not found"
    """
     db = get_db()
-    existing = db.execute("SELECT id FROM movies WHERE id = ?", (movie_id,)).fetchone()
+    existing = db.execute(
+        "SELECT id, watched, video_url, original_video_path, duration_seconds, last_position_seconds, in_progress"
+        " FROM movies WHERE id = ?",
+        (movie_id,),
+    ).fetchone()
     if existing is None:
         return jsonify({"error": "Not Found", "message": "Movie not found"}), 404
 
@@ -624,10 +972,13 @@ def update_movie(movie_id):
 
     title = data.get("title")
     director = data.get("director")
+    genre = data.get("genre")
     director_id = data.get("director_id")
     year = data.get("year")
     watched = data.get("watched")
     rating = data.get("rating")
+    cover_url, cover_err = validate_cover_url(data.get("cover_url"))
+    web_url, web_err = validate_web_url(data.get("web_url"))
 
     if not isinstance(title, str) or not title.strip():
         return jsonify({"error": "Bad Request", "message": "Title is required and must be a string."}), 400
@@ -638,6 +989,9 @@ def update_movie(movie_id):
     elif not isinstance(director, str) or not director.strip():
         return jsonify({"error": "Bad Request", "message": "Director is required and must be a string."}), 400
 
+    if not isinstance(genre, str) or not genre.strip():
+        return jsonify({"error": "Bad Request", "message": "Genre is required and must be a string."}), 400
+
     if year is None or not isinstance(year, int) or isinstance(year, bool):
         return jsonify({"error": "Bad Request", "message": "Year is required and must be an integer."}), 400
 
@@ -647,12 +1001,84 @@ def update_movie(movie_id):
     if rating is not None and (not isinstance(rating, (int, float)) or isinstance(rating, bool)):
         return jsonify({"error": "Bad Request", "message": "Rating must be a number if provided."}), 400
 
+    if cover_err:
+        return jsonify({"error": "Bad Request", "message": cover_err}), 400
+    if web_err:
+        return jsonify({"error": "Bad Request", "message": web_err}), 400
+
+    col_id, sub_id, ref_err = (None, None, None)
+    if "collection_id" in data or "subcollection_id" in data:
+        col_id, sub_id, ref_err = parse_collection_refs(db, "movies", data)
+        if ref_err:
+            return jsonify({"error": "Bad Request", "message": ref_err}), 400
+
     resolved_dir_id, _ = resolve_director(db, director_id=director_id, director_name=director)
+
+    if "video_url" in data:
+        video_url, orig_video_path, dur_seconds, vid_err = _validate_movie_media_fields(data)
+        if vid_err:
+            return jsonify({"error": "Bad Request", "message": vid_err}), 400
+        video_changed = (video_url != existing["video_url"])
+    else:
+        video_url = existing["video_url"]
+        orig_video_path = existing["original_video_path"]
+        dur_seconds = existing["duration_seconds"]
+        video_changed = False
+
+    if video_changed or watched:
+        new_last_pos = 0.0
+        new_in_prog = 0
+    else:
+        new_last_pos = float(existing["last_position_seconds"] or 0)
+        new_in_prog = int(bool(existing["in_progress"]))
+
     try:
-        db.execute(
-            "UPDATE movies SET title = ?, year = ?, director_id = ?, watched = ?, rating = ? WHERE id = ?",
-            (title.strip(), year, resolved_dir_id, int(watched), rating, movie_id),
-        )
+        if "collection_id" in data or "subcollection_id" in data:
+            db.execute(
+                "UPDATE movies SET title = ?, genre = ?, year = ?, director_id = ?, watched = ?, rating = ?, cover_url = ?, web_url = ?,"
+                " collection_id = ?, subcollection_id = ?, video_url = ?, original_video_path = ?, duration_seconds = ?,"
+                " last_position_seconds = ?, in_progress = ? WHERE id = ?",
+                (
+                    title.strip(),
+                    genre.strip(),
+                    year,
+                    resolved_dir_id,
+                    int(watched),
+                    rating,
+                    cover_url,
+                    web_url,
+                    col_id,
+                    sub_id,
+                    video_url,
+                    orig_video_path,
+                    dur_seconds,
+                    new_last_pos,
+                    new_in_prog,
+                    movie_id,
+                ),
+            )
+        else:
+            db.execute(
+                "UPDATE movies SET title = ?, genre = ?, year = ?, director_id = ?, watched = ?, rating = ?, cover_url = ?, web_url = ?,"
+                " video_url = ?, original_video_path = ?, duration_seconds = ?, last_position_seconds = ?, in_progress = ?"
+                " WHERE id = ?",
+                (
+                    title.strip(),
+                    genre.strip(),
+                    year,
+                    resolved_dir_id,
+                    int(watched),
+                    rating,
+                    cover_url,
+                    web_url,
+                    video_url,
+                    orig_video_path,
+                    dur_seconds,
+                    new_last_pos,
+                    new_in_prog,
+                    movie_id,
+                ),
+            )
         db.commit()
     except sqlite3.IntegrityError:
         return jsonify({"error": "Conflict", "message": "Movie violates a database constraint."}), 409
@@ -690,11 +1116,15 @@ def delete_movie(movie_id):
             message: "Movie not found"
    """
     db = get_db()
+    existing = db.execute(
+        "SELECT video_url, cover_url FROM movies WHERE id = ?", (movie_id,)
+    ).fetchone()
+    if existing is None:
+        return jsonify({"error": "Movie not found"}), 404
+
+    delete_movie_media(existing["video_url"], existing["cover_url"])
     cursor = db.execute("DELETE FROM movies WHERE id = ?", (movie_id,))
     db.commit()
-
-    if cursor.rowcount == 0:
-        return jsonify({"error": "Movie not found"}), 404
 
     return "", 204
 
@@ -771,6 +1201,9 @@ def get_books():
             return jsonify({"error": "Bad Request", "message": "year must be an integer."}), 400
         clauses.append("year = ?")
         params.append(year_int)
+
+    if request.args.get("ungrouped") == "true":
+        clauses.append("collection_id IS NULL")
 
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     rows = db.execute(f"SELECT * FROM books {where} ORDER BY id ASC", params).fetchall()
@@ -893,9 +1326,29 @@ def create_book():
         return jsonify({"error": "Bad Request", "message": err}), 400
 
     db = get_db()
+    col_id, sub_id, ref_err = parse_collection_refs(db, "books", data)
+    if ref_err:
+        return jsonify({"error": "Bad Request", "message": ref_err}), 400
     cur = db.execute(
-        "INSERT INTO books (title, author, year, read, rating) VALUES (?, ?, ?, ?, ?)",
-        (clean["title"], clean["author"], clean["year"], int(clean["read"]), clean["rating"]),
+        "INSERT INTO books (title, author, year, read, rating, cover_url, web_url, collection_id, subcollection_id,"
+        " file_url, original_file_path, format, total_pages, last_page, pages_manifest_json, in_progress)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0)",
+        (
+            clean["title"],
+            clean["author"],
+            clean["year"],
+            int(clean["read"]),
+            clean["rating"],
+            clean["cover_url"],
+            clean["web_url"],
+            col_id,
+            sub_id,
+            clean["file_url"],
+            clean["original_file_path"],
+            clean["format"],
+            clean["total_pages"],
+            clean["pages_manifest_json"],
+        ),
     )
     db.commit()
     row = db.execute("SELECT * FROM books WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -978,7 +1431,11 @@ def update_book(book_id):
             message: "Book not found"
    """
     db = get_db()
-    existing = db.execute("SELECT id FROM books WHERE id = ?", (book_id,)).fetchone()
+    existing = db.execute(
+        "SELECT id, read, file_url, original_file_path, format, total_pages, last_page, pages_manifest_json, in_progress"
+        " FROM books WHERE id = ?",
+        (book_id,),
+    ).fetchone()
     if existing is None:
         return jsonify({"error": "Not Found", "message": "Book not found"}), 404
 
@@ -987,10 +1444,81 @@ def update_book(book_id):
     if err:
         return jsonify({"error": "Bad Request", "message": err}), 400
 
-    db.execute(
-        "UPDATE books SET title = ?, author = ?, year = ?, read = ?, rating = ? WHERE id = ?",
-        (clean["title"], clean["author"], clean["year"], int(clean["read"]), clean["rating"], book_id),
-    )
+    if clean["has_file_fields"]:
+        file_url = clean["file_url"]
+        orig_file_path = clean["original_file_path"]
+        fmt = clean["format"]
+        total_pages = clean["total_pages"]
+        manifest_json = clean["pages_manifest_json"] if clean["pages_manifest_json"] is not None else (
+            existing["pages_manifest_json"] if file_url == existing["file_url"] else None
+        )
+        file_changed = (file_url != existing["file_url"])
+    else:
+        file_url = existing["file_url"]
+        orig_file_path = existing["original_file_path"]
+        fmt = existing["format"]
+        total_pages = existing["total_pages"]
+        manifest_json = existing["pages_manifest_json"]
+        file_changed = False
+
+    if file_changed or clean["read"]:
+        new_last_page = 1
+        new_in_prog = 0
+    else:
+        new_last_page = int(existing["last_page"] or 1)
+        new_in_prog = int(bool(existing["in_progress"]))
+
+    if "collection_id" in data or "subcollection_id" in data:
+        col_id, sub_id, ref_err = parse_collection_refs(db, "books", data)
+        if ref_err:
+            return jsonify({"error": "Bad Request", "message": ref_err}), 400
+        db.execute(
+            "UPDATE books SET title = ?, author = ?, year = ?, read = ?, rating = ?, cover_url = ?, web_url = ?,"
+            " collection_id = ?, subcollection_id = ?, file_url = ?, original_file_path = ?, format = ?,"
+            " total_pages = ?, last_page = ?, pages_manifest_json = ?, in_progress = ? WHERE id = ?",
+            (
+                clean["title"],
+                clean["author"],
+                clean["year"],
+                int(clean["read"]),
+                clean["rating"],
+                clean["cover_url"],
+                clean["web_url"],
+                col_id,
+                sub_id,
+                file_url,
+                orig_file_path,
+                fmt,
+                total_pages,
+                new_last_page,
+                manifest_json,
+                new_in_prog,
+                book_id,
+            ),
+        )
+    else:
+        db.execute(
+            "UPDATE books SET title = ?, author = ?, year = ?, read = ?, rating = ?, cover_url = ?, web_url = ?,"
+            " file_url = ?, original_file_path = ?, format = ?, total_pages = ?, last_page = ?,"
+            " pages_manifest_json = ?, in_progress = ? WHERE id = ?",
+            (
+                clean["title"],
+                clean["author"],
+                clean["year"],
+                int(clean["read"]),
+                clean["rating"],
+                clean["cover_url"],
+                clean["web_url"],
+                file_url,
+                orig_file_path,
+                fmt,
+                total_pages,
+                new_last_page,
+                manifest_json,
+                new_in_prog,
+                book_id,
+            ),
+        )
     db.commit()
     row = db.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
     return jsonify(book_to_dict(row)), 200
@@ -1026,10 +1554,15 @@ def delete_book(book_id):
             message: "Book not found"
    """
     db = get_db()
+    existing = db.execute(
+        "SELECT file_url, cover_url FROM books WHERE id = ?", (book_id,)
+    ).fetchone()
+    if existing is None:
+        return jsonify({"error": "Not Found", "message": "Book not found"}), 404
+
+    delete_book_media(existing["file_url"], existing["cover_url"])
     cur = db.execute("DELETE FROM books WHERE id = ?", (book_id,))
     db.commit()
-    if cur.rowcount == 0:
-        return jsonify({"error": "Not Found", "message": "Book not found"}), 404
     return make_response("", 204)
 
 if __name__ == "__main__":

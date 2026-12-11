@@ -1,0 +1,1118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TV Show — Classical Media Organizer</title>
+<script src="/static/media_player_reader.js"></script>
+<style>
+  :root{--bg:#0f1220;--card:#1a1f35;--ink:#e7e9f3;--muted:#9aa3c7;--accent:#6c8cff;--line:#2a3050;--ok:#3ddc97;--bad:#ff6b6b;--gold:#f5c842}
+  *{box-sizing:border-box}
+  [hidden]{display:none !important}
+  body{margin:0;font:16px/1.5 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink)}
+  header{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:18px 24px;border-bottom:1px solid var(--line)}
+  h1{font-size:20px;margin:0;flex:1}
+  .nav-links{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .pill{font:13px system-ui,sans-serif;color:var(--ink);text-decoration:none;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:5px 12px;cursor:pointer}
+  #status{font:13px ui-monospace,monospace;color:var(--muted);padding:4px 10px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}
+  #status b{color:var(--ok)} #status.err b{color:var(--bad)}
+  main{max-width:1060px;margin:0 auto;padding:24px;display:grid;gap:24px}
+
+  .hero-card{background:#13172a;border:2px solid #4b5c9e;border-radius:16px;padding:20px;display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+  .hero-card.rating-gold{border:2.5px solid #f5c842;box-shadow:0 0 11px rgba(245,200,66,0.5)}
+  .hero-card.rating-green{border:2.5px solid #3ddc97;box-shadow:0 0 11px rgba(61,220,151,0.45)}
+  .hero-card.rating-orange{border:2.5px solid #ff5a00;box-shadow:0 0 11px rgba(255,90,0,0.55)}
+  .hero-card.rating-red{border:2.5px solid #ff6b6b;box-shadow:0 0 11px rgba(255,107,107,0.5)}
+  .hero-info{flex:1;min-width:240px;display:grid;gap:10px}
+  .hero-info h2{margin:0;font-size:24px}
+  .hero-overview{margin:0;color:var(--muted);white-space:pre-wrap}
+
+  .catalog-section{background:#13172a;border:1px solid var(--line);border-radius:16px;padding:20px;display:grid;gap:16px}
+  .section-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+  .section-head h3{margin:0;font-size:18px}
+  .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  input,textarea{font:inherit;background:#0c0f1c;border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:8px 12px}
+  textarea{width:100%;min-height:76px;resize:vertical}
+  .chk{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:14px;cursor:pointer}
+  button{font:inherit;background:var(--accent);color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
+  button.secondary{background:transparent;border:1px solid var(--line);color:var(--ink)}
+  button.danger{background:transparent;border:1px solid var(--bad);color:var(--bad);padding:4px 10px;font-size:12px}
+  button.small{padding:4px 10px;font-size:12px}
+  button.continue-btn{background:linear-gradient(135deg,#3b2f10,#231d0c);border:1.5px solid var(--gold);color:#fde68a;font-weight:600}
+  button.continue-btn:hover{box-shadow:0 0 10px rgba(245,200,66,0.45)}
+
+  .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:8px;align-content:start;position:relative}
+  .card.collection-card{cursor:pointer;border:2.5px solid #4b5c9e;background:linear-gradient(180deg,#1d2442 0%,#1a1f35 100%)}
+  .card.episode-card{cursor:pointer}
+  .card.collection-card:hover{box-shadow:0 0 12px rgba(108,140,255,0.45)}
+  .card.collection-card:not(.rating-gold):not(.rating-green):not(.rating-orange):not(.rating-red):hover{border-color:var(--accent)}
+  .card.episode-card:hover{box-shadow:0 0 10px rgba(108,140,255,0.28)}
+  .card.rating-gold{border-color:#f5c842;box-shadow:0 0 8px rgba(245,200,66,0.45)}
+  .card.rating-green{border-color:#3ddc97;box-shadow:0 0 8px rgba(61,220,151,0.4)}
+  .card.rating-orange{border-color:#ff5a00;box-shadow:0 0 8px rgba(255,90,0,0.55)}
+  .card.rating-red{border-color:#ff6b6b;box-shadow:0 0 8px rgba(255,107,107,0.45)}
+  .card.collection-card.rating-gold{box-shadow:0 0 11px rgba(245,200,66,0.5)}
+  .card.collection-card.rating-green{box-shadow:0 0 11px rgba(61,220,151,0.45)}
+  .card.collection-card.rating-orange{box-shadow:0 0 11px rgba(255,90,0,0.55)}
+  .card.collection-card.rating-red{box-shadow:0 0 11px rgba(255,107,107,0.5)}
+
+  button.card.action-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:190px;border:2px dashed #3d4878;background:rgba(26,31,53,0.55);color:var(--ink);text-align:center;transition:border-color .15s,background .15s,box-shadow .15s}
+  button.card.action-card:hover{border-color:var(--accent);background:#1d2442;box-shadow:0 0 12px rgba(108,140,255,0.28)}
+  .action-plus{width:46px;height:46px;border-radius:999px;display:grid;place-items:center;font-size:26px;line-height:1;background:#232c4d;border:1px solid #4b5c9e;color:#c7d2fe}
+  .action-title{font-weight:600;font-size:15px}
+  .action-sub{font-size:12px;color:var(--muted)}
+
+  .cover-wrap{display:flex;justify-content:center}
+  .cover-img{display:block;object-fit:cover;border-radius:8px;border:1px solid var(--line);background:#0c0f1c}
+  .cover-show{width:150px;height:225px}
+
+  .ep-preview-wrap{position:relative;width:100%;aspect-ratio:16 / 9;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:#0c0f1c;display:grid;place-items:center}
+  .ep-preview-img{width:100%;height:100%;object-fit:cover;display:block}
+  .ep-preview-placeholder{color:var(--muted);font-size:13px;display:flex;flex-direction:column;align-items:center;gap:4px}
+  .ep-star-pill{position:absolute;top:8px;left:8px;background:rgba(15,18,32,0.88);border:1.5px solid var(--gold);color:#fde68a;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;box-shadow:0 0 10px rgba(245,200,66,0.5)}
+  .ep-progress-track{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(255,255,255,0.18)}
+  .ep-progress-fill{height:100%;background:var(--gold)}
+
+  .card h3,.card h4{margin:0;font-size:16px}
+  .meta{color:var(--muted);font-size:14px}
+  .card-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;flex-wrap:wrap}
+  .badge{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+  .badge.seen{color:var(--ok);border-color:var(--ok)}
+  .badge.col-badge{color:#c7d2fe;border-color:#4b5c9e}
+  .badge.star-badge{color:#fde68a;border-color:var(--gold);background:rgba(245,200,66,0.12)}
+
+  /* Modals */
+  .modal-backdrop{position:fixed;inset:0;z-index:100;background:rgba(8,10,20,0.78);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px}
+  .modal-dialog{width:min(520px,100%);max-height:92vh;background:#161b30;border:1px solid #3a4470;border-radius:16px;box-shadow:0 20px 50px rgba(0,0,0,0.55);display:flex;flex-direction:column;overflow:hidden}
+  .modal-dialog.player-dialog{width:min(940px,100%);background:#0c0f1d}
+  .modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line)}
+  .modal-head h3{margin:0;font-size:18px}
+  .modal-close{background:transparent;border:1px solid var(--line);color:var(--muted);width:32px;height:32px;padding:0;border-radius:8px;font-size:20px;line-height:1;display:grid;place-items:center}
+  .modal-close:hover{color:var(--ink);border-color:var(--accent)}
+  .modal-form{display:flex;flex-direction:column;min-height:0;flex:1}
+  .modal-body{padding:18px 20px;display:grid;gap:14px;overflow-y:auto}
+  .modal-row-2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .field{display:grid;gap:6px}
+  .field label{font-size:13px;color:var(--muted)}
+  .cover-preview-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .cover-preview-thumb{width:54px;height:76px;object-fit:cover;border-radius:6px;border:1px solid var(--line);background:#0c0f1c}
+  .cover-preview-thumb.wide{width:96px;height:54px}
+  .upload-progress{display:grid;gap:6px}
+  .progress-bar-bg{width:100%;height:8px;background:#0c0f1c;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+  .progress-bar-fg{height:100%;width:0%;background:var(--accent);transition:width .1s}
+  .modal-foot{display:flex;justify-content:flex-end;gap:10px;padding:14px 20px;border-top:1px solid var(--line);background:#121628;flex-wrap:wrap}
+
+  .player-stage{background:#000;padding:12px 16px 0;display:flex;justify-content:center}
+  .player-stage video{width:100%;max-height:70vh;border-radius:10px;outline:none;background:#000}
+  .player-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 20px 16px}
+</style>
+<link rel="stylesheet" href="/static/classical_theme.css">
+</head>
+<body>
+  <header>
+    <div class="nav-links">
+      <a class="pill" href="/">← Library</a>
+      <a class="pill" href="/?category=tv_shows">← Back to TV Shows</a>
+      <a id="back-show-link" class="pill" href="#" hidden>← Back to Show</a>
+      <span class="badge col-badge">TV Shows</span>
+    </div>
+    <h1 id="page-heading">TV Show</h1>
+    <a class="pill" href="/apidocs">API Reference</a>
+    <span id="status">Ready</span>
+  </header>
+
+  <main>
+    <section class="hero-card" id="hero-card">
+      <div id="hero-cover"></div>
+      <div class="hero-info">
+        <h2 id="hero-title">Loading…</h2>
+        <p id="hero-overview" class="hero-overview"></p>
+        <div class="toolbar" id="hero-meta"></div>
+        <div class="toolbar">
+          <button id="continue-watch-btn" type="button" class="continue-btn" hidden>★ Continue Watching</button>
+          <button id="open-web-show-btn" type="button" class="secondary" hidden>Open Web Media</button>
+          <button id="edit-hero-btn" type="button" class="secondary">Edit</button>
+          <button id="delete-hero-btn" type="button" class="danger">Delete</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="catalog-section">
+      <div class="section-head">
+        <h3 id="items-heading">Seasons</h3>
+      </div>
+      <div id="catalog-grid" class="grid"></div>
+    </section>
+  </main>
+
+  <!-- Pop-up Modal: Edit TV Show (No Rating Field) -->
+  <div id="show-modal" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="show-modal-title">
+      <div class="modal-head">
+        <h3 id="show-modal-title">Edit TV Show</h3>
+        <button type="button" class="modal-close" data-close-modal="show" aria-label="Close">&times;</button>
+      </div>
+      <form id="show-modal-form" class="modal-form">
+        <div class="modal-body">
+          <div class="field">
+            <label for="show-title-input">Title</label>
+            <input id="show-title-input" name="title" required>
+          </div>
+          <div class="modal-row-2">
+            <div class="field">
+              <label for="show-genre-input">Genre</label>
+              <input id="show-genre-input" name="genre" required>
+            </div>
+            <div class="field">
+              <label for="show-year-input">Year</label>
+              <input id="show-year-input" name="year" type="number" required>
+            </div>
+          </div>
+          <div class="field">
+            <label for="show-cover-url">Cover Image URL</label>
+            <div id="show-cover-preview-wrap" class="cover-preview-row" hidden>
+              <img id="show-cover-preview" class="cover-preview-thumb" alt="Show cover">
+              <button id="show-cover-clear-btn" type="button" class="secondary small">Remove Cover</button>
+            </div>
+            <input id="show-cover-url" name="cover_url" type="url" placeholder="https://...">
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="secondary" data-close-modal="show">Cancel</button>
+          <button type="submit">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Pop-up Modal: Add / Edit Season (No Rating Field; Computed From Episodes) -->
+  <div id="season-modal" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="season-modal-title">
+      <div class="modal-head">
+        <h3 id="season-modal-title">New Season</h3>
+        <button type="button" class="modal-close" data-close-modal="season" aria-label="Close">&times;</button>
+      </div>
+      <form id="season-modal-form" class="modal-form">
+        <input type="hidden" name="id">
+        <div class="modal-body">
+          <div class="modal-row-2">
+            <div class="field">
+              <label for="season-number-input">Season Number</label>
+              <input id="season-number-input" name="season_number" type="number" min="1" required>
+            </div>
+            <div class="field">
+              <label for="season-title-input">Season Title (optional)</label>
+              <input id="season-title-input" name="title" placeholder="e.g. Season 1">
+            </div>
+          </div>
+          <div class="field">
+            <label for="season-overview-input">Description</label>
+            <textarea id="season-overview-input" name="overview" placeholder="Optional season description..."></textarea>
+          </div>
+          <div class="field">
+            <label for="season-cover-url">Season Cover Image URL</label>
+            <div id="season-cover-preview-wrap" class="cover-preview-row" hidden>
+              <img id="season-cover-preview" class="cover-preview-thumb" alt="Season cover">
+              <button id="season-cover-clear-btn" type="button" class="secondary small">Remove Cover</button>
+            </div>
+            <input id="season-cover-url" name="cover_url" type="url" placeholder="https://...">
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="secondary" data-close-modal="season">Cancel</button>
+          <button id="season-modal-submit" type="submit">Add</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Pop-up Modal: Add / Edit Episode (Number, Title, Rating, Preview Photo, Video Upload) -->
+  <div id="episode-modal" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="episode-modal-title">
+      <div class="modal-head">
+        <h3 id="episode-modal-title">Add Episode</h3>
+        <button type="button" class="modal-close" data-close-modal="episode" aria-label="Close">&times;</button>
+      </div>
+      <form id="episode-modal-form" class="modal-form">
+        <input type="hidden" name="id">
+        <input type="hidden" name="video_url">
+        <input type="hidden" name="original_video_path">
+        <input type="hidden" name="duration_seconds">
+        <div class="modal-body">
+          <div class="modal-row-2">
+            <div class="field">
+              <label for="ep-number-input">Episode Number</label>
+              <input id="ep-number-input" name="episode_number" type="number" min="1" required>
+            </div>
+            <div class="field">
+              <label for="ep-rating-input">Rating (0–10)</label>
+              <input id="ep-rating-input" name="rating" type="number" step="0.1" min="0" max="10" placeholder="Rating">
+            </div>
+          </div>
+          <div class="field">
+            <label for="ep-title-input">Episode Title</label>
+            <input id="ep-title-input" name="title" placeholder="Episode title" required>
+          </div>
+          <label class="chk">
+            <input id="ep-watched-input" type="checkbox" name="watched">
+            <span>Watched</span>
+          </label>
+          <div class="field">
+            <label for="ep-preview-url">Preview Image URL</label>
+            <div id="ep-preview-wrap" class="cover-preview-row" hidden>
+              <img id="ep-preview-img" class="cover-preview-thumb wide" alt="Episode preview">
+              <button id="ep-preview-clear-btn" type="button" class="secondary small">Remove Photo</button>
+            </div>
+            <input id="ep-preview-url" name="preview_url" type="url" placeholder="https://...">
+          </div>
+          <div class="field">
+            <label for="ep-video-url">Episode Web URL</label>
+            <div id="ep-video-current-wrap" class="cover-preview-row" hidden>
+              <span id="ep-video-current-name" class="badge col-badge">Video uploaded</span>
+              <button id="ep-video-clear-btn" type="button" class="secondary small">Remove Video</button>
+            </div>
+            <input id="ep-video-url" name="web_url" type="url" placeholder="https://..." required>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="secondary" data-close-modal="episode">Cancel</button>
+          <button id="ep-modal-submit" type="submit">Add</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Built-in Episode Video Player Modal with Fullscreen & Resume -->
+  <div id="player-modal" class="modal-backdrop" hidden>
+    <div class="modal-dialog player-dialog" role="dialog" aria-modal="true" aria-labelledby="player-title">
+      <div class="modal-head">
+        <div class="toolbar">
+          <h3 id="player-title">Playing Episode</h3>
+          <span id="player-resume-badge" class="badge star-badge" hidden></span>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="player" aria-label="Close">&times;</button>
+      </div>
+      <div class="player-stage">
+        <video id="episode-video" controls playsinline preload="metadata"></video>
+      </div>
+      <div class="player-controls">
+        <div class="toolbar">
+          <button id="player-prev-btn" type="button" class="secondary small" hidden>← Previous</button>
+          <button id="player-next-btn" type="button" class="secondary small" hidden>Next →</button>
+          <button id="player-restart-btn" type="button" class="secondary small">↺ Restart 0:00</button>
+        </div>
+        <div class="toolbar">
+          <button id="player-fullscreen-btn" type="button">⛶ Fullscreen</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  const show = (m, p, status, ok) => {
+    const s = $("#status");
+    s.className = ok ? "" : "err";
+    s.innerHTML = `${esc(m)} ${esc(p)} → <b>${status}</b>`;
+  };
+
+  async function api(method, path, body) {
+    const res = await fetch(path, {
+      method,
+      headers: body ? {"Content-Type": "application/json"} : {},
+      body: body ? JSON.stringify(body) : undefined
+    });
+
+    $("#open-web-show-btn").addEventListener("click", () => {
+      if (state.show) CatalogMediaTools.openEmbeddedItem(state.show);
+    });
+    const data = await res.json().catch(() => null);
+    show(method, path, res.status, res.ok);
+    return { status: res.status, data };
+  }
+
+  function formatTime(secs) {
+    const s = Math.max(0, Math.floor(Number(secs) || 0));
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    const rem = s % 60;
+    const pad = n => String(n).padStart(2, "0");
+    return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(rem)}` : `${mins}:${pad(rem)}`;
+  }
+
+  function cardBorderClass(isCompleted, rating) {
+    void isCompleted;
+    if (rating === null || rating === undefined || rating === "") return "";
+    const r = Number(rating);
+    if (Number.isNaN(r)) return "";
+    if (r >= 9) return "rating-gold";
+    if (r >= 6) return "rating-green";
+    if (r >= 5) return "rating-orange";
+    return "rating-red";
+  }
+
+  // Parse /shows/<id> or /shows/<id>/seasons/<seasonId>
+  const pathParts = window.location.pathname.split("/").filter(Boolean);
+  const showId = Number(pathParts[1]);
+  const isSeasonView = pathParts.length >= 4 && pathParts[2] === "seasons";
+  const seasonId = isSeasonView ? Number(pathParts[3]) : null;
+  const playParamId = Number(new URLSearchParams(window.location.search).get("play")) || null;
+  let autoPlayConsumed = false;
+
+  let state = {
+    show: null,
+    season: null,
+    seasons: [],
+    episodes: [],
+    currentEpisode: null
+  };
+
+  function setPreview(wrapEl, imgEl, clearBtn, url) {
+    if (url) {
+      imgEl.src = url;
+      wrapEl.hidden = false;
+      clearBtn.hidden = false;
+    } else {
+      imgEl.removeAttribute("src");
+      wrapEl.hidden = true;
+      clearBtn.hidden = true;
+    }
+  }
+
+  // Modal helpers
+  const showModal = $("#show-modal");
+  const showModalForm = $("#show-modal-form");
+  const seasonModal = $("#season-modal");
+  const seasonModalForm = $("#season-modal-form");
+  const epModal = $("#episode-modal");
+  const epModalForm = $("#episode-modal-form");
+  const playerModal = $("#player-modal");
+
+  function closeModal(which) {
+    if (which === "show") {
+      showModal.hidden = true;
+      showModalForm.reset();
+    } else if (which === "season") {
+      seasonModal.hidden = true;
+      seasonModalForm.reset();
+    } else if (which === "episode") {
+      epModal.hidden = true;
+      epModalForm.reset();
+      $("#ep-upload-progress-wrap").hidden = true;
+      $("#ep-modal-submit").disabled = false;
+    } else if (which === "player") {
+      closePlayer();
+    }
+  }
+
+  document.querySelectorAll("[data-close-modal]").forEach(btn => {
+    btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+  });
+
+  [showModal, seasonModal, epModal, playerModal].forEach(backdrop => {
+    backdrop.addEventListener("click", e => {
+      if (e.target === backdrop) {
+        if (backdrop === showModal) closeModal("show");
+        else if (backdrop === seasonModal) closeModal("season");
+        else if (backdrop === epModal) closeModal("episode");
+        else if (backdrop === playerModal) closeModal("player");
+      }
+    });
+  });
+
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") {
+      if (!playerModal.hidden) closeModal("player");
+      else if (!epModal.hidden) closeModal("episode");
+      else if (!seasonModal.hidden) closeModal("season");
+      else if (!showModal.hidden) closeModal("show");
+    }
+  });
+
+  // Clear handlers
+  $("#show-cover-clear-btn").addEventListener("click", () => {
+    showModalForm.cover_url.value = "";
+    setPreview($("#show-cover-preview-wrap"), $("#show-cover-preview"), $("#show-cover-clear-btn"), "");
+  });
+  $("#season-cover-clear-btn").addEventListener("click", () => {
+    seasonModalForm.cover_url.value = "";
+    setPreview($("#season-cover-preview-wrap"), $("#season-cover-preview"), $("#season-cover-clear-btn"), "");
+  });
+  $("#ep-preview-clear-btn").addEventListener("click", () => {
+    epModalForm.preview_url.value = "";
+    setPreview($("#ep-preview-wrap"), $("#ep-preview-img"), $("#ep-preview-clear-btn"), "");
+  });
+  $("#ep-video-clear-btn").addEventListener("click", () => {
+    epModalForm.web_url.value = "";
+    $("#ep-video-current-wrap").hidden = true;
+  });
+
+  // Open Modals
+  function openShowModal() {
+    const s = state.show;
+    showModalForm.reset();
+    showModalForm.title.value = s.title;
+    showModalForm.genre.value = s.genre;
+    showModalForm.year.value = s.year;
+    showModalForm.cover_url.value = s.cover_url || "";
+    setPreview($("#show-cover-preview-wrap"), $("#show-cover-preview"), $("#show-cover-clear-btn"), s.cover_url || "");
+    showModal.hidden = false;
+    showModalForm.title.focus();
+  }
+
+  function openSeasonModal(sc) {
+    const isEdit = Boolean(sc);
+    seasonModalForm.reset();
+    seasonModalForm.id.value = isEdit ? String(sc.id) : "";
+    seasonModalForm.cover_url.value = isEdit && sc.cover_url ? sc.cover_url : "";
+    $("#season-modal-title").textContent = isEdit ? "Edit Season" : "Add Season";
+    $("#season-modal-submit").textContent = isEdit ? "Save" : "Add";
+
+    if (isEdit) {
+      seasonModalForm.season_number.value = sc.season_number;
+      seasonModalForm.title.value = sc.title || "";
+      seasonModalForm.overview.value = sc.overview || "";
+      setPreview($("#season-cover-preview-wrap"), $("#season-cover-preview"), $("#season-cover-clear-btn"), sc.cover_url || "");
+    } else {
+      const nextNum = state.seasons.reduce((m, x) => Math.max(m, x.season_number || 0), 0) + 1;
+      seasonModalForm.season_number.value = nextNum;
+      seasonModalForm.title.value = `Season ${nextNum}`;
+      setPreview($("#season-cover-preview-wrap"), $("#season-cover-preview"), $("#season-cover-clear-btn"), "");
+    }
+    seasonModal.hidden = false;
+    seasonModalForm.season_number.focus();
+  }
+
+  function openEpisodeModal(ep) {
+    const isEdit = Boolean(ep);
+    epModalForm.reset();
+    epModalForm.id.value = isEdit ? String(ep.id) : "";
+    epModalForm.preview_url.value = isEdit && ep.preview_url ? ep.preview_url : "";
+    epModalForm.web_url.value = isEdit && ep.web_url ? ep.web_url : "";
+    epModalForm.video_url.value = isEdit && ep.video_url ? ep.video_url : "";
+    epModalForm.original_video_path.value = isEdit && ep.original_video_path ? ep.original_video_path : "";
+    epModalForm.duration_seconds.value = isEdit && ep.duration_seconds != null ? String(ep.duration_seconds) : "";
+    $("#ep-modal-submit").disabled = false;
+
+    $("#episode-modal-title").textContent = isEdit ? "Edit Episode" : "Add Episode";
+    $("#ep-modal-submit").textContent = isEdit ? "Save" : "Add";
+
+    if (isEdit) {
+      epModalForm.episode_number.value = ep.episode_number;
+      epModalForm.title.value = ep.title;
+      epModalForm.rating.value = ep.rating != null ? ep.rating : "";
+      epModalForm.watched.checked = Boolean(ep.watched);
+      setPreview($("#ep-preview-wrap"), $("#ep-preview-img"), $("#ep-preview-clear-btn"), ep.preview_url || "");
+      if (ep.video_url) {
+        const fname = ep.video_url.split("/").pop();
+        $("#ep-video-current-name").textContent = fname;
+        $("#ep-video-current-wrap").hidden = false;
+      } else {
+        $("#ep-video-current-wrap").hidden = true;
+      }
+    } else {
+      const nextEp = state.episodes.reduce((m, x) => Math.max(m, x.episode_number || 0), 0) + 1;
+      epModalForm.episode_number.value = nextEp;
+      setPreview($("#ep-preview-wrap"), $("#ep-preview-img"), $("#ep-preview-clear-btn"), "");
+      $("#ep-video-current-wrap").hidden = true;
+    }
+
+    epModal.hidden = false;
+    epModalForm.title.focus();
+  }
+
+  // Modal Form Submissions
+  showModalForm.addEventListener("submit", async e => {
+    e.preventDefault();
+    const body = {
+      title: showModalForm.title.value.trim(),
+      genre: showModalForm.genre.value.trim(),
+      year: parseInt(showModalForm.year.value, 10),
+      watched: Boolean(state.show.watched),
+      cover_url: showModalForm.cover_url.value || null
+    };
+    const { status } = await api("PUT", `/tv_shows/${showId}`, body);
+    if (status === 200) {
+      closeModal("show");
+      loadPage();
+    }
+  });
+
+  seasonModalForm.addEventListener("submit", async e => {
+    e.preventDefault();
+    const body = {
+      season_number: parseInt(seasonModalForm.season_number.value, 10),
+      title: seasonModalForm.title.value.trim(),
+      overview: seasonModalForm.overview.value.trim(),
+      cover_url: seasonModalForm.cover_url.value || null
+    };
+    const editId = seasonModalForm.id.value;
+    const res = editId
+      ? await api("PUT", `/api/tv_seasons/${editId}`, body)
+      : await api("POST", `/api/tv_shows/${showId}/seasons`, body);
+    if (res.status === 200 || res.status === 201) {
+      closeModal("season");
+      loadPage();
+    }
+  });
+
+  epModalForm.addEventListener("submit", async e => {
+    e.preventDefault();
+    const submitBtn = $("#ep-modal-submit");
+    submitBtn.disabled = true;
+
+    try {
+      const body = {
+        episode_number: parseInt(epModalForm.episode_number.value, 10),
+        title: epModalForm.title.value.trim(),
+        rating: epModalForm.rating.value !== "" ? parseFloat(epModalForm.rating.value) : null,
+        watched: epModalForm.watched.checked,
+        preview_url: epModalForm.preview_url.value || null,
+        web_url: epModalForm.web_url.value.trim() || null
+      };
+
+      const editId = epModalForm.id.value;
+      const res = editId
+        ? await api("PUT", `/api/tv_episodes/${editId}`, body)
+        : await api("POST", `/api/tv_seasons/${seasonId}/episodes`, body);
+      if (res.status === 200 || res.status === 201) {
+        closeModal("episode");
+        loadPage();
+      } else {
+        submitBtn.disabled = false;
+      }
+    } catch (_) {
+      submitBtn.disabled = false;
+    }
+  });
+
+  // Built-in Fullscreen Video Player + Progress & Gold Star Sync
+  const videoEl = $("#episode-video");
+  let activePlayerEp = null;
+  let pendingSeekTime = null;
+  let lastSavedAtMs = 0;
+  let episodeRetryCount = 0;
+
+  function sendProgress(epId, payload, useBeacon) {
+    if (!epId) return Promise.resolve();
+    const url = `/api/tv_episodes/${epId}/progress`;
+    const json = JSON.stringify(payload);
+    if (useBeacon && navigator.sendBeacon) {
+      try {
+        navigator.sendBeacon(url, new Blob([json], { type: "application/json" }));
+      } catch (_) {}
+    }
+    return fetch(url, {
+      method: "PATCH",
+      headers: {"Content-Type": "application/json"},
+      body: json,
+      keepalive: Boolean(useBeacon)
+    }).catch(() => null);
+  }
+
+  function buildProgressPayload(posOverride) {
+    const pos = posOverride !== undefined ? posOverride : (videoEl.currentTime || 0);
+    const payload = { last_position_seconds: Math.max(0, Number(pos) || 0), set_current: true };
+    if (Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
+      payload.duration_seconds = videoEl.duration;
+    }
+    return payload;
+  }
+
+  function syncLocalEpProgress(epId, payload) {
+    const target = state.episodes.find(x => x.id === epId);
+    if (target) {
+      if (payload.last_position_seconds !== undefined) target.last_position_seconds = payload.last_position_seconds;
+      if (payload.duration_seconds !== undefined) target.duration_seconds = payload.duration_seconds;
+      if (payload.watched !== undefined) target.watched = Boolean(payload.watched);
+    }
+  }
+
+  function openPlayer(ep) {
+    if (!ep || !ep.video_url) {
+      openEpisodeModal(ep);
+      return;
+    }
+    activePlayerEp = ep;
+    episodeRetryCount = 0;
+    const savedPos = Number(ep.last_position_seconds || 0);
+    const dur = ep.duration_seconds != null ? Number(ep.duration_seconds) : null;
+    const shouldResume = savedPos > 0 && (dur === null || savedPos < Math.max(0, dur - 2));
+    pendingSeekTime = shouldResume ? savedPos : null;
+    lastSavedAtMs = Date.now();
+
+    const sNum = state.season ? state.season.season_number : "";
+    $("#player-title").textContent = `S${sNum} E${ep.episode_number} — ${ep.title}`;
+    const resumeBadge = $("#player-resume-badge");
+    if (shouldResume) {
+      resumeBadge.textContent = `Resumed at ${formatTime(savedPos)}`;
+      resumeBadge.hidden = false;
+    } else {
+      resumeBadge.hidden = true;
+    }
+
+    const idx = state.episodes.findIndex(x => x.id === ep.id);
+    const prevEp = idx > 0 ? state.episodes.slice(0, idx).reverse().find(x => x.video_url) : null;
+    const nextEp = idx >= 0 ? state.episodes.slice(idx + 1).find(x => x.video_url) : null;
+    $("#player-prev-btn").hidden = !prevEp;
+    $("#player-prev-btn").onclick = () => { if (prevEp) switchPlayerEpisode(prevEp); };
+    $("#player-next-btn").hidden = !nextEp;
+    $("#player-next-btn").onclick = () => { if (nextEp) switchPlayerEpisode(nextEp); };
+
+    // Mark this episode with the show's gold star immediately
+    sendProgress(ep.id, { set_current: true }).then(() => {
+      state.episodes.forEach(x => { x.is_currently_watching = (x.id === ep.id); });
+      if (!playerModal.hidden) renderPage();
+    });
+
+    playerModal.hidden = false;
+    videoEl.muted = true;
+    if (!videoEl.volume || videoEl.volume === 0) videoEl.volume = 1;
+    videoEl.src = CatalogMediaTools.toMediaProxyUrl(ep.video_url);
+    videoEl.load();
+    videoEl.play().catch(error => {
+      show("PLAY", videoEl.src, error.name || "PLAY_FAILED", false);
+    });
+  }
+
+  async function switchPlayerEpisode(nextEp) {
+    if (activePlayerEp && pendingSeekTime === null) {
+      await sendProgress(activePlayerEp.id, {
+        last_position_seconds: videoEl.currentTime || 0,
+        duration_seconds: Number.isFinite(videoEl.duration) ? videoEl.duration : undefined
+      });
+    }
+    videoEl.pause();
+    openPlayer(nextEp);
+  }
+
+  async function closePlayer() {
+    if (playerModal.hidden) return;
+    const closingEp = activePlayerEp;
+    const curTime = pendingSeekTime !== null ? pendingSeekTime : (videoEl.currentTime || 0);
+    const dur = Number.isFinite(videoEl.duration) ? videoEl.duration : null;
+    videoEl.pause();
+    videoEl.removeAttribute("src");
+    videoEl.load();
+    playerModal.hidden = true;
+    activePlayerEp = null;
+    pendingSeekTime = null;
+    if (closingEp) {
+      const payload = buildProgressPayload(curTime);
+      syncLocalEpProgress(closingEp.id, payload);
+      await sendProgress(closingEp.id, payload);
+      loadPage();
+    }
+  }
+
+  function applyPendingResumeSeek() {
+    if (!activePlayerEp || pendingSeekTime === null) return;
+    if (!Number.isFinite(videoEl.duration) || videoEl.duration <= 0) return;
+    const safeMax = videoEl.duration > 1 ? videoEl.duration - 0.5 : videoEl.duration;
+    const target = Math.min(pendingSeekTime, Math.max(0, safeMax));
+    if (Math.abs((videoEl.currentTime || 0) - target) > 0.75) {
+      try { videoEl.currentTime = target; } catch (_) {}
+    } else {
+      pendingSeekTime = null;
+    }
+  }
+
+  videoEl.addEventListener("loadedmetadata", () => {
+    if (!activePlayerEp) return;
+    applyPendingResumeSeek();
+    if (pendingSeekTime === null) {
+      videoEl.muted = false;
+      videoEl.play().catch(error => {
+        show("PLAY", videoEl.src, error.name || "PLAY_FAILED", false);
+      });
+    }
+  });
+
+  videoEl.addEventListener("canplay", () => {
+    if (!activePlayerEp || pendingSeekTime === null) return;
+    applyPendingResumeSeek();
+  });
+
+  videoEl.addEventListener("timeupdate", () => {
+    if (!activePlayerEp || pendingSeekTime !== null) return;
+    const now = Date.now();
+    if (now - lastSavedAtMs >= 1000) {
+      lastSavedAtMs = now;
+      const payload = buildProgressPayload();
+      syncLocalEpProgress(activePlayerEp.id, payload);
+      sendProgress(activePlayerEp.id, payload);
+    }
+  });
+
+  videoEl.addEventListener("pause", () => {
+    if (!activePlayerEp || pendingSeekTime !== null || videoEl.ended) return;
+    const payload = buildProgressPayload();
+    syncLocalEpProgress(activePlayerEp.id, payload);
+    sendProgress(activePlayerEp.id, payload);
+  });
+
+  videoEl.addEventListener("seeked", () => {
+    if (!activePlayerEp) return;
+    if (pendingSeekTime !== null) {
+      const target = Math.min(pendingSeekTime, Math.max(0, (videoEl.duration || pendingSeekTime) - 0.5));
+      if (Math.abs((videoEl.currentTime || 0) - target) <= 2.0) {
+        pendingSeekTime = null;
+        videoEl.muted = false;
+        videoEl.play().catch(error => {
+          show("PLAY", videoEl.src, error.name || "PLAY_FAILED", false);
+        });
+      }
+      return;
+    }
+    const payload = buildProgressPayload();
+    syncLocalEpProgress(activePlayerEp.id, payload);
+    sendProgress(activePlayerEp.id, payload);
+  });
+
+  videoEl.addEventListener("ended", () => {
+    if (!activePlayerEp) return;
+    pendingSeekTime = null;
+    const payload = buildProgressPayload(0);
+    payload.watched = true;
+    syncLocalEpProgress(activePlayerEp.id, payload);
+    sendProgress(activePlayerEp.id, payload).then(() => loadPage());
+  });
+
+  videoEl.addEventListener("error", () => {
+    if (!activePlayerEp) return;
+    const code = videoEl.error ? videoEl.error.code : 0;
+    show("MEDIA", videoEl.src, `MEDIA_ERROR_${code}`, false);
+    if (episodeRetryCount < 2 && (code === 2 || code === 3)) {
+      episodeRetryCount += 1;
+      const source = new URL(CatalogMediaTools.toMediaProxyUrl(activePlayerEp.video_url), window.location.origin);
+      source.searchParams.set("retry", String(episodeRetryCount));
+      videoEl.src = source.href;
+      videoEl.load();
+      videoEl.play().catch(error => {
+        show("PLAY", videoEl.src, error.name || "PLAY_FAILED", false);
+      });
+    }
+  });
+
+  $("#player-restart-btn").addEventListener("click", () => {
+    if (!activePlayerEp) return;
+    pendingSeekTime = null;
+    videoEl.currentTime = 0;
+    videoEl.play().catch(() => {});
+    const payload = buildProgressPayload(0);
+    syncLocalEpProgress(activePlayerEp.id, payload);
+    sendProgress(activePlayerEp.id, payload);
+    $("#player-resume-badge").hidden = true;
+  });
+
+  $("#player-fullscreen-btn").addEventListener("click", () => {
+    if (videoEl.requestFullscreen) videoEl.requestFullscreen().catch(() => {});
+    else if (videoEl.webkitRequestFullscreen) videoEl.webkitRequestFullscreen();
+  });
+
+  function flushProgressOnHide() {
+    if (!playerModal.hidden && activePlayerEp && pendingSeekTime === null) {
+      const payload = buildProgressPayload();
+      syncLocalEpProgress(activePlayerEp.id, payload);
+      sendProgress(activePlayerEp.id, payload, true);
+    }
+  }
+
+  window.addEventListener("pagehide", flushProgressOnHide);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushProgressOnHide();
+  });
+
+  // Renderers
+  function renderSeasonCard(sc) {
+    const ratingText = sc.rating != null ? esc(sc.rating) : "N/A";
+    const borderCls = cardBorderClass(true, sc.rating);
+    const coverHtml = sc.cover_url
+      ? `<div class="cover-wrap"><img class="cover-img cover-show" src="${esc(sc.cover_url)}" alt="${esc(sc.title)} cover"></div>`
+      : "";
+    return `<div class="card collection-card ${borderCls}" data-open-season="${sc.id}">
+      ${coverHtml}
+      <h4>${esc(sc.title)}</h4>
+      <div class="meta">Season ${sc.season_number} · Rating: ${ratingText} · ${sc.episode_count} episode${sc.episode_count === 1 ? "" : "s"}</div>
+      ${sc.has_current_episode ? `<div><span class="badge star-badge">★ Currently Watching</span></div>` : ""}
+      ${sc.overview ? `<div class="meta">${esc(sc.overview)}</div>` : ""}
+      <div class="card-actions">
+        <span class="badge col-badge">Season</span>
+        <div class="toolbar">
+          <button type="button" class="secondary small" data-edit-season="${sc.id}">Edit</button>
+          <button type="button" class="danger" data-del-season="${sc.id}">Delete</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function renderEpisodeCard(ep) {
+    const completed = Boolean(ep.watched);
+    const borderCls = cardBorderClass(completed, ep.rating);
+    const ratingText = ep.rating != null ? esc(ep.rating) : "N/A";
+    const dur = ep.duration_seconds;
+    const pos = ep.last_position_seconds || 0;
+    const pct = (dur && dur > 0 && pos > 0) ? Math.min(100, Math.round((pos / dur) * 100)) : 0;
+    const releaseYear = state.show && state.show.year ? state.show.year : null;
+
+    const previewInner = ep.preview_url
+      ? `<img class="ep-preview-img" src="${esc(ep.preview_url)}" alt="${esc(ep.title)} preview">`
+      : `<div class="ep-preview-placeholder">${ep.web_url || ep.video_url ? "▶ Click to Open" : "No Preview / Web URL Yet"}</div>`;
+
+    const starPill = ep.is_currently_watching ? `<span class="ep-star-pill">★ Watching</span>` : "";
+    const progBar = pct > 0 ? `<div class="ep-progress-track"><div class="ep-progress-fill" style="width:${pct}%"></div></div>` : "";
+    const progressMeta = pos > 0
+      ? `Resume ${formatTime(pos)}${dur ? ` / ${formatTime(dur)}` : ""}`
+      : (dur ? formatTime(dur) : "");
+    const releaseMeta = releaseYear ? `Release: ${releaseYear}` : "";
+    const timeMeta = [releaseMeta, progressMeta].filter(Boolean).join(" · ") || "No release date";
+
+    return `<div class="card episode-card ${borderCls}" data-play-ep="${ep.id}">
+      <div class="ep-preview-wrap">
+        ${previewInner}
+        ${starPill}
+        ${progBar}
+      </div>
+      <h4>S${state.season.season_number} E${ep.episode_number} : ${esc(ep.title)}</h4>
+      <div class="meta">Rating: ${ratingText} · ${esc(timeMeta)}</div>
+      <div class="card-actions">
+        <div class="toolbar">
+          <span class="badge ${completed ? "seen" : ""}">${completed ? "watched" : "unwatched"}</span>
+          ${ep.is_currently_watching ? `<span class="badge star-badge" aria-label="Currently Watching">★</span>` : ""}
+        </div>
+        <div class="toolbar">
+          ${ep.web_url
+            ? `<button type="button" class="small" data-open-web="${ep.id}" title="Open Web Media">↗</button>`
+            : (ep.video_url ? `<button type="button" class="small" data-play-btn="${ep.id}">▶</button>` : "")}
+          <button type="button" class="secondary small" data-edit-ep="${ep.id}">Edit</button>
+          <button type="button" class="danger" data-del-ep="${ep.id}">Delete</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function renderPage() {
+    const s = state.show;
+    const sc = state.season;
+    const activeContainer = isSeasonView ? sc : s;
+
+    document.title = isSeasonView ? `${s.title} — ${sc.title}` : s.title;
+    $("#page-heading").textContent = isSeasonView ? `${s.title} / ${sc.title}` : s.title;
+
+    if (isSeasonView) {
+      $("#back-show-link").hidden = false;
+      $("#back-show-link").href = `/shows/${s.id}`;
+      $("#back-show-link").textContent = `← Back to ${s.title}`;
+      $("#edit-hero-btn").textContent = "Edit Season";
+      $("#delete-hero-btn").textContent = "Delete Season";
+      $("#continue-watch-btn").hidden = true;
+      $("#items-heading").textContent = `${sc.title} Episodes (${state.episodes.length})`;
+    } else {
+      $("#back-show-link").hidden = true;
+      $("#edit-hero-btn").textContent = "Edit TV Show";
+      $("#delete-hero-btn").textContent = "Delete TV Show";
+      $("#items-heading").textContent = `Seasons (${state.seasons.length})`;
+
+      const cur = state.currentEpisode;
+      if (cur) {
+        const curTime = cur.last_position_seconds > 0 ? ` (${formatTime(cur.last_position_seconds)})` : "";
+        $("#continue-watch-btn").textContent = `★ Continue S${cur.season_number} E${cur.episode_number}${curTime}`;
+        $("#continue-watch-btn").hidden = false;
+      } else {
+        $("#continue-watch-btn").hidden = true;
+      }
+    }
+
+    const heroBorderCls = cardBorderClass(true, activeContainer.rating);
+    const heroRatingText = activeContainer.rating != null ? esc(activeContainer.rating) : "N/A";
+    $("#hero-card").className = heroBorderCls ? `hero-card ${heroBorderCls}` : "hero-card";
+    $("#hero-cover").innerHTML = activeContainer.cover_url
+      ? `<div class="cover-wrap"><img class="cover-img cover-show" src="${esc(activeContainer.cover_url)}" alt="${esc(activeContainer.title)} cover"></div>`
+      : "";
+    $("#hero-title").textContent = isSeasonView ? `${sc.title}` : s.title;
+
+    if (isSeasonView) {
+      $("#open-web-show-btn").hidden = true;
+      $("#hero-overview").textContent = sc.overview || `${s.genre} · ${s.year}`;
+      $("#hero-meta").innerHTML = `
+        <span class="badge col-badge">Rating: ${heroRatingText}</span>
+        <span class="badge">Season ${sc.season_number}</span>
+        <span class="badge">${state.episodes.length} episode${state.episodes.length === 1 ? "" : "s"}</span>
+      `;
+      $("#open-web-show-btn").hidden = !s.web_url;
+    } else {
+      $("#hero-overview").textContent = `${s.genre} · ${s.year}`;
+      $("#hero-meta").innerHTML = `
+        <span class="badge col-badge">Rating: ${heroRatingText}</span>
+        <span class="badge">${state.seasons.length} season${state.seasons.length === 1 ? "" : "s"}</span>
+        <span class="badge">${s.episode_count || 0} episode${(s.episode_count || 0) === 1 ? "" : "s"}</span>
+      `;
+    }
+
+    if (isSeasonView) {
+      const addEpCard = `<button type="button" class="card action-card" data-add-ep="1">
+        <span class="action-plus">+</span>
+        <span class="action-title">Add Episode</span>
+        <span class="action-sub">Upload video, photo &amp; rate</span>
+      </button>`;
+      $("#catalog-grid").innerHTML = addEpCard + state.episodes.map(renderEpisodeCard).join("");
+    } else {
+      const addSeasonCard = `<button type="button" class="card action-card" data-add-season="1">
+        <span class="action-plus">+</span>
+        <span class="action-title">Add Season</span>
+        <span class="action-sub">Group episodes by season</span>
+      </button>`;
+      $("#catalog-grid").innerHTML = addSeasonCard + state.seasons.map(renderSeasonCard).join("");
+    }
+  }
+
+  async function loadPage() {
+    if (isSeasonView) {
+      const { status, data } = await api("GET", `/api/tv_seasons/${seasonId}`);
+      if (status !== 200 || !data) {
+        $("#hero-title").textContent = "Season not found";
+        return;
+      }
+      state.show = data.show;
+      state.season = data.season;
+      state.episodes = data.episodes || [];
+      state.seasons = [];
+      state.currentEpisode = data.show.current_episode || null;
+      renderPage();
+
+      if (playParamId && !autoPlayConsumed) {
+        autoPlayConsumed = true;
+        const ep = state.episodes.find(x => x.id === playParamId);
+        if (ep && ep.video_url) openPlayer(ep);
+      }
+    } else {
+      const { status, data } = await api("GET", `/api/tv_shows/${showId}/detail`);
+      if (status !== 200 || !data) {
+        $("#hero-title").textContent = "TV show not found";
+        return;
+      }
+      state.show = data.show;
+      state.seasons = data.seasons || [];
+      state.season = null;
+      state.episodes = [];
+      state.currentEpisode = data.current_episode || null;
+      renderPage();
+    }
+  }
+
+  $("#continue-watch-btn").addEventListener("click", () => {
+    const cur = state.currentEpisode;
+    if (cur) {
+      window.location.href = `/shows/${showId}/seasons/${cur.season_id}?play=${cur.id}`;
+    }
+  });
+
+  $("#edit-hero-btn").addEventListener("click", () => {
+    if (!state.show) return;
+    if (isSeasonView) openSeasonModal(state.season);
+    else openShowModal();
+  });
+
+  $("#delete-hero-btn").addEventListener("click", async () => {
+    if (!state.show) return;
+    if (isSeasonView) {
+      const { status } = await api("DELETE", `/api/tv_seasons/${seasonId}`);
+      if (status === 204) window.location.href = `/shows/${showId}`;
+    } else {
+      const { status } = await api("DELETE", `/tv_shows/${showId}`);
+      if (status === 204) window.location.href = "/?category=tv_shows";
+    }
+  });
+
+  $("#catalog-grid").addEventListener("click", async e => {
+    if (e.target.closest("[data-add-season]")) {
+      openSeasonModal(null);
+      return;
+    }
+
+    const editSeasonBtn = e.target.closest("[data-edit-season]");
+    if (editSeasonBtn) {
+      e.stopPropagation();
+      const sc = state.seasons.find(x => x.id === Number(editSeasonBtn.dataset.editSeason));
+      if (sc) openSeasonModal(sc);
+      return;
+    }
+
+    const delSeasonBtn = e.target.closest("[data-del-season]");
+    if (delSeasonBtn) {
+      e.stopPropagation();
+      const { status } = await api("DELETE", `/api/tv_seasons/${Number(delSeasonBtn.dataset.delSeason)}`);
+      if (status === 204) loadPage();
+      return;
+    }
+
+    const openSeasonCard = e.target.closest("[data-open-season]");
+    if (openSeasonCard) {
+      window.location.href = `/shows/${showId}/seasons/${Number(openSeasonCard.dataset.openSeason)}`;
+      return;
+    }
+
+    if (e.target.closest("[data-add-ep]")) {
+      openEpisodeModal(null);
+      return;
+    }
+
+    const editEpBtn = e.target.closest("[data-edit-ep]");
+    if (editEpBtn) {
+      e.stopPropagation();
+      const ep = state.episodes.find(x => x.id === Number(editEpBtn.dataset.editEp));
+      if (ep) openEpisodeModal(ep);
+      return;
+    }
+
+    const delEpBtn = e.target.closest("[data-del-ep]");
+    if (delEpBtn) {
+      e.stopPropagation();
+      const { status } = await api("DELETE", `/api/tv_episodes/${Number(delEpBtn.dataset.delEp)}`);
+      if (status === 204) loadPage();
+      return;
+    }
+
+    const openWebBtn = e.target.closest("[data-open-web]");
+    if (openWebBtn) {
+      e.stopPropagation();
+      const ep = state.episodes.find(x => x.id === Number(openWebBtn.dataset.openWeb));
+      if (ep) {
+        if (CatalogMediaTools.isDirectMediaUrl(ep.web_url)) {
+          openPlayer({ ...ep, video_url: ep.web_url });
+        } else {
+          CatalogMediaTools.openEmbeddedItem(ep);
+        }
+      }
+      return;
+    }
+
+    const playBtn = e.target.closest("[data-play-btn]");
+    if (playBtn) {
+      e.stopPropagation();
+      const ep = state.episodes.find(x => x.id === Number(playBtn.dataset.playBtn));
+      if (ep) {
+        if (ep.web_url && CatalogMediaTools.isDirectMediaUrl(ep.web_url)) {
+          openPlayer({ ...ep, video_url: ep.web_url });
+        } else if (ep.web_url) {
+          CatalogMediaTools.openEmbeddedItem(ep);
+        } else {
+          openPlayer(ep);
+        }
+      }
+      return;
+    }
+
+    const playCard = e.target.closest("[data-play-ep]");
+    if (playCard) {
+      const ep = state.episodes.find(x => x.id === Number(playCard.dataset.playEp));
+      if (ep) openPlayer(ep);
+    }
+  });
+
+  loadPage();
+</script>
+</body>
+</html>
